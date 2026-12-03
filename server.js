@@ -1,212 +1,292 @@
 const express = require('express');
+const cors = require('cors');
 const crypto = require('crypto');
 const path = require('path');
+const bcrypt = require('bcryptjs');
+const { sql, initDb } = require('./src/db');
 
 const app = express();
-app.use(express.json());
+function requireEnv(name) {
+  const v = process.env[name];
+  if (!v) throw new Error(`Missing required environment variable: ${name}`);
+  return v;
+}
+const SESSION_SECRET = requireEnv('SESSION_SECRET');
+const CROSS_SECRET = requireEnv('RDX_CROSS_PANEL_SECRET');
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+
+app.use(cors({ origin: ALLOWED_ORIGINS.length ? ALLOWED_ORIGINS : false }));
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-const ADMIN_USER = process.env.ADMIN_USER || 'admin';
-const ADMIN_PASS = process.env.ADMIN_PASS || 'Featurestic@2026';
-const SESSION_SECRET = process.env.SESSION_SECRET || 'fs_shield_panel_secret_2026';
-
-const state = {
-  loaders: [
-    {
-      slug: 'onecore',
-      name: 'ONECORE Loader',
-      packageName: 'com.onecore.loader',
-      loginPanelUrl: 'https://featurestic-key-panel.vercel.app/connect',
-      sdkKey: 'ONECORE01',
-      soUrl: 'https://github.com/devment699-afk/ONCORE-LOADER/releases/download/ONECORELOADER/libONECORE01.so',
-      soUrl2: '',
-      sockUrl: '',
-      updateUrl: '',
-      updateVersion: '1.0.0',
-      announcement: '',
-      blockOnTamper: true,
-      enableWatchdog: true
-    }
-  ],
-  debugDevices: [],
-  logs: []
-};
-
-function makeToken(user) {
-  return crypto.createHmac('sha256', SESSION_SECRET).update(user).digest('hex');
+let _dbReady = null;
+function ensureDb() {
+  if (!_dbReady) _dbReady = initDb().catch(e => { _dbReady = null; throw e; });
+  return _dbReady;
 }
-
-function requireAuth(req, res, next) {
-  const auth = req.headers.authorization || '';
-  const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-  if (token !== makeToken(ADMIN_USER)) {
-    return res.status(401).json({ error: 'Unauthorized' });
+app.use(async (req, res, next) => {
+  if (req.path.startsWith('/api')) {
+    try { await ensureDb(); } catch (e) { return res.status(500).json({ error: 'Database unavailable: ' + e.message }); }
   }
   next();
-}
-
-app.post('/api/login', (req, res) => {
-  const { username, password } = req.body || {};
-  if (username === ADMIN_USER && password === ADMIN_PASS) {
-    return res.json({ ok: true, token: makeToken(ADMIN_USER) });
-  }
-  res.status(401).json({ error: 'Invalid credentials' });
 });
 
-app.get('/api/state', requireAuth, (_req, res) => {
-  res.json(state);
-});
-
-app.post('/api/loaders', requireAuth, (req, res) => {
-  const { slug, name, packageName, loginPanelUrl, sdkKey, soUrl, soUrl2, sockUrl, updateUrl, updateVersion, announcement, blockOnTamper, enableWatchdog } = req.body || {};
-  if (!slug || !packageName) return res.status(400).json({ error: 'slug and packageName required' });
-  const existing = state.loaders.find((l) => l.slug === slug);
-  const entry = {
-    slug: String(slug).trim(),
-    name: String(name || slug).trim(),
-    packageName: String(packageName).trim(),
-    loginPanelUrl: String(loginPanelUrl || '').trim(),
-    sdkKey: String(sdkKey || '').trim(),
-    soUrl: String(soUrl || '').trim(),
-    soUrl2: String(soUrl2 || '').trim(),
-    sockUrl: String(sockUrl || '').trim(),
-    updateUrl: String(updateUrl || '').trim(),
-    updateVersion: String(updateVersion || '1.0.0').trim(),
-    announcement: String(announcement || '').trim(),
-    blockOnTamper: Boolean(blockOnTamper),
-    enableWatchdog: Boolean(enableWatchdog)
+const _limits = new Map();
+function rateLimit(scope, max, windowMs) {
+  return (req, res, next) => {
+    const key = `${scope}:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+    const now = Date.now();
+    const e = _limits.get(key);
+    if (e && now - e.t < windowMs) {
+      if (e.n >= max) return res.status(429).json({ error: 'Too many requests. Try again shortly.' });
+      e.n++;
+    } else _limits.set(key, { t: now, n: 1 });
+    if (_limits.size > 10000) for (const [k, v] of _limits) if (now - v.t > windowMs) _limits.delete(k);
+    next();
   };
-  if (existing) {
-    Object.assign(existing, entry);
-  } else {
-    state.loaders.push(entry);
-  }
-  res.json({ ok: true, loaders: state.loaders });
-});
-
-app.delete('/api/loaders/:slug', requireAuth, (req, res) => {
-  state.loaders = state.loaders.filter((l) => l.slug !== req.params.slug);
-  res.json({ ok: true, loaders: state.loaders });
-});
-
-app.post('/api/debug-devices', requireAuth, (req, res) => {
-  const { deviceId } = req.body || {};
-  if (!deviceId) return res.status(400).json({ error: 'deviceId required' });
-  if (!state.debugDevices.includes(deviceId)) state.debugDevices.push(deviceId);
-  res.json({ ok: true, debugDevices: state.debugDevices });
-});
-
-app.delete('/api/debug-devices/:id', requireAuth, (req, res) => {
-  state.debugDevices = state.debugDevices.filter((d) => d !== req.params.id);
-  res.json({ ok: true, debugDevices: state.debugDevices });
-});
-
-app.get('/api/config', (req, res) => {
-  const slug = String(req.query.slug || '');
-  const pkg = String(req.query.pkg || '');
-  const deviceId = String(req.query.device_id || '');
-  const loader = state.loaders.find((l) => (slug && l.slug === slug) || (pkg && l.packageName === pkg));
-  if (!loader) return res.status(404).json({ error: 'unknown loader' });
-
-  const isDebug = Boolean(deviceId && state.debugDevices.includes(deviceId));
-  const proto = req.headers['x-forwarded-proto'] || 'https';
-  const host = req.headers.host || 'panel-five-coral.vercel.app';
-  const proxiedSoUrl = loader.soUrl ? `${proto}://${host}/api/so/${encodeURIComponent(loader.slug)}` : '';
-  const proxiedSoUrl2 = loader.soUrl2 ? `${proto}://${host}/api/so/${encodeURIComponent(loader.slug)}?slot=2` : '';
-
-  res.json({
-    slug: loader.slug,
-    packageName: loader.packageName,
-    loginPanelUrl: loader.loginPanelUrl,
-    sdkKey: loader.sdkKey,
-    soUrl: proxiedSoUrl,
-    soUrl2: proxiedSoUrl2,
-    sockUrl: loader.sockUrl || '',
-    updateUrl: loader.updateUrl || '',
-    updateVersion: loader.updateVersion || '1.0.0',
-    announcement: loader.announcement || '',
-    blockOnTamper: isDebug ? false : loader.blockOnTamper,
-    enableWatchdog: isDebug ? false : loader.enableWatchdog,
-    debugUnlocked: isDebug
-  });
-});
-
-async function uploadLogToB2(entry) {
-  const keyId = process.env.B2_KEY_ID;
-  const appKey = process.env.B2_APP_KEY;
-  const bucketId = process.env.B2_BUCKET_ID;
-  if (!keyId || !appKey || !bucketId) return;
+}
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || ''));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+function sign(payload, secret) {
+  return crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+}
+function ticket(obj, ttlMs, secret) {
+  const body = Buffer.from(JSON.stringify({ ...obj, exp: Date.now() + ttlMs })).toString('base64url');
+  return `${body}.${sign(body, secret)}`;
+}
+function readTicket(value, secret) {
+  const [body, sig] = String(value || '').split('.');
+  if (!body || !sig || !safeEqual(sig, sign(body, secret))) return null;
   try {
-    const authRes = await fetch('https://api.backblazeb2.com/b2api/v2/b2_authorize_account', {
-      headers: { Authorization: 'Basic ' + Buffer.from(`${keyId}:${appKey}`).toString('base64') }
-    });
-    if (!authRes.ok) return;
-    const auth = await authRes.json();
-    const upRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_get_upload_url`, {
-      method: 'POST',
-      headers: { Authorization: auth.authorizationToken, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bucketId })
-    });
-    if (!upRes.ok) return;
-    const up = await upRes.json();
-    const body = Buffer.from(JSON.stringify(entry));
-    const sha1 = crypto.createHash('sha1').update(body).digest('hex');
-    const fileName = `logs/${entry.pkg || 'app'}/${Date.now()}.json`;
-    await fetch(up.uploadUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: up.authorizationToken,
-        'X-Bz-File-Name': encodeURIComponent(fileName),
-        'Content-Type': 'application/json',
-        'X-Bz-Content-Sha1': sha1
-      },
-      body
-    });
-  } catch (_e) {}
+    const data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (!data.exp || Date.now() > data.exp) return null;
+    return data;
+  } catch (_) { return null; }
+}
+function makeSession(user) {
+  return ticket({ u: user, k: 'session' }, 12 * 3600 * 1000, SESSION_SECRET);
+}
+async function audit(actor, action, details, req) {
+  try {
+    await sql`INSERT INTO shield_audit (actor, action, details, ip) VALUES (${String(actor).slice(0,64)}, ${String(action).slice(0,64)}, ${String(details).slice(0,1000)}, ${String(req?.ip || '').slice(0,64)})`;
+  } catch (e) { console.warn('[audit]', e.message); }
+}
+async function requireAuth(req, res, next) {
+  const auth = req.headers.authorization || '';
+  const tok = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  const data = readTicket(tok, SESSION_SECRET);
+  if (!data || data.k !== 'session') return res.status(401).json({ error: 'Unauthorized' });
+  const admins = await sql`SELECT username, role FROM shield_admins WHERE username = ${data.u} LIMIT 1`;
+  if (!admins.length) return res.status(401).json({ error: 'Unknown account' });
+  req.admin = admins[0];
+  next();
+}
+// Same scheme as Key Panel and Box Panel: hex HMAC over a scoped string.
+function internalSig(scope) {
+  return crypto.createHmac('sha256', CROSS_SECRET).update(scope).digest('hex');
+}
+function internalScope(scopeOf) {
+  return (req, res, next) => {
+    const sig = String(req.headers['x-internal-sig'] || '');
+    if (!safeEqual(sig, internalSig(scopeOf(req)))) return res.status(401).json({ error: 'Invalid signature' });
+    next();
+  };
 }
 
-app.post('/api/logs', (req, res) => {
-  const { pkg, deviceId, level, message } = req.body || {};
-  const entry = {
-    ts: new Date().toISOString(),
-    pkg: String(pkg || ''),
-    deviceId: String(deviceId || ''),
-    level: String(level || 'INFO'),
-    message: String(message || '')
-  };
-  state.logs.unshift(entry);
-  if (state.logs.length > 200) state.logs.length = 200;
-  uploadLogToB2(entry);
+app.get('/api/health', async (_req, res) => {
+  try { await sql`SELECT 1`; res.json({ status: 'ok', service: 'FeaturesticShield', uptime: process.uptime() }); }
+  catch (e) { res.status(500).json({ status: 'error', error: e.message }); }
+});
+
+app.post('/api/login', rateLimit('login', 10, 15 * 60 * 1000), async (req, res) => {
+  try {
+    const username = String(req.body?.username || '').trim();
+    const password = String(req.body?.password || '');
+    const rows = await sql`SELECT * FROM shield_admins WHERE username = ${username} LIMIT 1`;
+    const seedUser = process.env.SHIELD_ADMIN_USER;
+    const seedPass = process.env.SHIELD_ADMIN_PASS;
+    if (!rows.length && seedUser && seedPass && username === seedUser && password === seedPass) {
+      const hash = await bcrypt.hash(seedPass, 12);
+      const created = await sql`INSERT INTO shield_admins (username, password_hash) VALUES (${seedUser}, ${hash}) ON CONFLICT (username) DO NOTHING RETURNING username`;
+      if (created.length) return res.json({ ok: true, token: makeSession(seedUser), user: { username: seedUser, role: 'admin' } });
+    }
+    if (!rows.length || !(await bcrypt.compare(password, rows[0].password_hash))) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+    await audit(username, 'LOGIN', 'Shield console login', req);
+    res.json({ ok: true, token: makeSession(rows[0].username), user: { username: rows[0].username, role: rows[0].role } });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/me', requireAuth, (req, res) => res.json({ user: req.admin }));
+
+app.get('/api/state', requireAuth, async (_req, res) => {
+  const [loaders, devices, stats] = await Promise.all([
+    sql`SELECT * FROM shield_loaders ORDER BY slug`,
+    sql`SELECT device_id, note, created_at FROM shield_debug_devices ORDER BY created_at DESC`,
+    sql`SELECT (SELECT count(*) FROM shield_logs) AS logs, (SELECT count(*) FROM shield_audit) AS audits`
+  ]);
+  res.json({ loaders, debugDevices: devices, stats: stats[0] });
+});
+
+app.post('/api/loaders', requireAuth, async (req, res) => {
+  const b = req.body || {};
+  const slug = String(b.slug || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const pkg = String(b.packageName || '').trim();
+  if (!slug || !pkg) return res.status(400).json({ error: 'slug and packageName required' });
+  const urlOk = v => !v || /^https?:\/\//i.test(String(v));
+  if (![b.soUrl, b.soUrl2, b.updateUrl, b.loginPanelUrl, b.sockUrl].every(urlOk)) return res.status(400).json({ error: 'URLs must start with http(s)' });
+  await sql`
+    INSERT INTO shield_loaders (slug, name, package_name, login_panel_url, sdk_key, so_url, so_url2, sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog, updated_at)
+    VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${String(b.sdkKey || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, NOW())
+    ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=EXCLUDED.sdk_key, so_url=EXCLUDED.so_url, so_url2=EXCLUDED.so_url2, sock_url=EXCLUDED.sock_url, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, updated_at=NOW()
+  `;
+  await audit(req.admin.username, 'LOADER_SAVED', slug, req);
   res.json({ ok: true });
 });
 
-app.get('/api/logs', requireAuth, (req, res) => {
-  const pkg = String(req.query.pkg || '');
-  const level = String(req.query.level || '');
-  const filtered = state.logs.filter((l) => (!pkg || l.pkg === pkg) && (!level || l.level === level));
-  res.json({ logs: filtered });
+app.delete('/api/loaders/:slug', requireAuth, async (req, res) => {
+  await sql`DELETE FROM shield_loaders WHERE slug = ${req.params.slug}`;
+  await audit(req.admin.username, 'LOADER_DELETED', req.params.slug, req);
+  res.json({ ok: true });
 });
 
-app.get('/api/so/:slug', async (req, res) => {
-  if (!req.headers['x-coreguard-sdk']) {
-    return res.status(403).json({ error: 'Direct browser download blocked' });
-  }
-  const loader = state.loaders.find((l) => l.slug === req.params.slug);
-  const targetUrl = req.query.slot === '2' ? loader?.soUrl2 : loader?.soUrl;
-  if (!loader || !targetUrl) {
-    return res.status(404).json({ error: 'module not found' });
-  }
+app.post('/api/debug-devices', requireAuth, async (req, res) => {
+  const id = String(req.body?.deviceId || '').trim().slice(0, 256);
+  if (!id) return res.status(400).json({ error: 'deviceId required' });
+  await sql`INSERT INTO shield_debug_devices (device_id, note) VALUES (${id}, ${String(req.body?.note || '').slice(0,200)}) ON CONFLICT (device_id) DO UPDATE SET note=EXCLUDED.note`;
+  await audit(req.admin.username, 'DEBUG_DEVICE_ADDED', id, req);
+  res.json({ ok: true });
+});
+
+app.delete('/api/debug-devices/:id', requireAuth, async (req, res) => {
+  await sql`DELETE FROM shield_debug_devices WHERE device_id = ${req.params.id}`;
+  await audit(req.admin.username, 'DEBUG_DEVICE_REMOVED', req.params.id, req);
+  res.json({ ok: true });
+});
+
+app.get('/api/debug-ticket/:deviceId', requireAuth, (req, res) => {
+  res.json({ ticket: ticket({ d: req.params.deviceId, k: 'debug' }, 15 * 60 * 1000, SESSION_SECRET) });
+});
+
+// Public SDK config. Debug bypass requires BOTH a whitelisted device and a
+// signed, short-lived ticket issued by an admin — not a self-asserted ID.
+app.get('/api/config', async (req, res) => {
   try {
-    const upstream = await fetch(targetUrl);
+    const slug = String(req.query.slug || '').trim();
+    const pkg = String(req.query.pkg || '').trim();
+    const deviceId = String(req.query.device_id || '').trim();
+    const rows = await sql`SELECT * FROM shield_loaders WHERE (${slug} <> '' AND slug = ${slug}) OR (${pkg} <> '' AND package_name = ${pkg}) LIMIT 1`;
+    const l = rows[0];
+    if (!l) return res.status(404).json({ error: 'unknown loader' });
+    const whitelisted = deviceId ? (await sql`SELECT 1 FROM shield_debug_devices WHERE device_id = ${deviceId} LIMIT 1`).length > 0 : false;
+    const t = readTicket(req.headers['x-debug-ticket'], SESSION_SECRET);
+    const isDebug = whitelisted && t && t.k === 'debug' && t.d === deviceId;
+    const ban = deviceId ? (await sql`SELECT reason, expires_at FROM shield_bans WHERE device_id = ${deviceId} AND (expires_at IS NULL OR expires_at > NOW()) LIMIT 1`)[0] : null;
+    if (ban) return res.json({ slug: l.slug, blocked: true, reason: ban.reason });
+    const origin = `${req.protocol}://${req.get('host')}`;
+    res.json({
+      slug: l.slug, packageName: l.package_name, loginPanelUrl: l.login_panel_url,
+      sdkKey: l.sdk_key, soUrl: l.so_url ? `${origin}/api/so/${encodeURIComponent(l.slug)}` : '',
+      soUrl2: l.so_url2 ? `${origin}/api/so/${encodeURIComponent(l.slug)}?slot=2` : '',
+      sockUrl: l.sock_url, updateUrl: l.update_url, updateVersion: l.update_version,
+      announcement: l.announcement, blockOnTamper: isDebug ? false : l.block_on_tamper,
+      enableWatchdog: isDebug ? false : l.enable_watchdog, debugUnlocked: Boolean(isDebug)
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+function cleanText(v, n = 2000) { return String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').slice(0, n); }
+async function storeLog(entry) {
+  await sql`INSERT INTO shield_logs (ts, pkg, device_id, level, message, source) VALUES (${entry.ts || new Date().toISOString()}, ${cleanText(entry.pkg,128)}, ${cleanText(entry.deviceId,256)}, ${cleanText(entry.level,24)}, ${cleanText(entry.message,2000)}, ${cleanText(entry.source,32)})`;
+}
+app.post('/api/logs', rateLimit('logs', 60, 60 * 1000), async (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!b.message && !b.stacktrace) return res.status(400).json({ error: 'empty log' });
+    await storeLog({ ...b, message: b.message || b.stacktrace, source: 'sdk' });
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/logs', requireAuth, async (req, res) => {
+  const pkg = String(req.query.pkg || '').slice(0,128);
+  const level = String(req.query.level || '').slice(0,24);
+  const limit = Math.min(parseInt(req.query.limit) || 100, 300);
+  const rows = await sql`
+    SELECT * FROM shield_logs
+    WHERE (${pkg} = '' OR pkg = ${pkg}) AND (${level} = '' OR level = ${level})
+    ORDER BY id DESC LIMIT ${limit}
+  `;
+  res.json({ logs: rows });
+});
+
+app.get('/api/audit', requireAuth, async (req, res) => {
+  const limit = Math.min(parseInt(req.query.limit) || 100, 300);
+  const rows = await sql`SELECT * FROM shield_audit ORDER BY id DESC LIMIT ${limit}`;
+  res.json({ audit: rows });
+});
+
+app.get('/api/so-ticket/:slug', requireAuth, (req, res) => {
+  res.json({ ticket: ticket({ s: req.params.slug, k: 'so' }, 5 * 60 * 1000, SESSION_SECRET) });
+});
+
+// Only the exact configured upstream URL may be proxied (no SSRF via query).
+app.get('/api/so/:slug', async (req, res) => {
+  const t = readTicket(req.headers['x-so-ticket'], SESSION_SECRET);
+  if (!t || t.k !== 'so' || t.s !== req.params.slug) return res.status(403).json({ error: 'Signed download ticket required' });
+  const rows = await sql`SELECT * FROM shield_loaders WHERE slug = ${req.params.slug} LIMIT 1`;
+  const l = rows[0];
+  const target = req.query.slot === '2' ? l?.so_url2 : l?.so_url;
+  if (!target || !/^https:\/\//i.test(target)) return res.status(404).json({ error: 'module not found' });
+  try {
+    const upstream = await fetch(target, { signal: AbortSignal.timeout(15000) });
     if (!upstream.ok) return res.status(502).json({ error: 'upstream error' });
     res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${loader.slug}.so"`);
-    const buf = Buffer.from(await upstream.arrayBuffer());
-    res.send(buf);
-  } catch (_e) {
-    res.status(502).json({ error: 'proxy fetch failed' });
-  }
+    res.setHeader('Content-Disposition', `attachment; filename="${l.slug}.so"`);
+    res.send(Buffer.from(await upstream.arrayBuffer()));
+  } catch (_) { res.status(502).json({ error: 'proxy fetch failed' }); }
 });
 
-const port = process.env.PORT || 3000;
-app.listen(port, () => console.log(`FeaturesticShield Panel on :${port}`));
+// ---- Cross-panel internal contracts (shared RDX_CROSS_PANEL_SECRET) ----
+app.post('/api/internal/logs', rateLimit('internal', 300, 60 * 1000),
+  internalScope(req => 'shield-log:' + JSON.stringify(req.body || {})), async (req, res) => {
+    await storeLog({ ...(req.body || {}), source: String(req.body?.source || 'key-panel') });
+    res.json({ ok: true });
+  });
+app.post('/api/internal/audit', rateLimit('internal', 300, 60 * 1000),
+  internalScope(req => 'shield-audit:' + JSON.stringify(req.body || {})), async (req, res) => {
+    const b = req.body || {};
+    await sql`INSERT INTO shield_audit (actor, action, details, ip) VALUES (${cleanText(b.actor,64)}, ${cleanText(b.action,64)}, ${cleanText(b.details,1000)}, ${cleanText(b.ip,64)})`;
+    res.json({ ok: true });
+  });
+app.get('/api/internal/device-status', rateLimit('internal', 300, 60 * 1000),
+  internalScope(req => 'device-status:' + String(req.query.device_id || '')), async (req, res) => {
+    const id = String(req.query.device_id || '').slice(0,256);
+    const row = (await sql`SELECT reason, expires_at FROM shield_bans WHERE device_id = ${id} AND (expires_at IS NULL OR expires_at > NOW()) LIMIT 1`)[0];
+    res.json({ banned: Boolean(row), reason: row?.reason || '', source: 'shield' });
+  });
+app.post('/api/internal/device-ban', rateLimit('internal', 300, 60 * 1000),
+  internalScope(req => 'device-ban:' + String(req.body?.device_id || '') + ':' + String(req.body?.reason || '')), async (req, res) => {
+    const id = String(req.body?.device_id || '').slice(0,256);
+    if (!id) return res.status(400).json({ error: 'device_id required' });
+    const hours = Math.min(720, Math.max(1, parseInt(req.body.hours) || 24));
+    await sql`INSERT INTO shield_bans (device_id, reason, source, expires_at, updated_at) VALUES (${id}, ${cleanText(req.body.reason,255)}, ${cleanText(req.body.source,32)}, NOW() + (${hours} || ' hours')::interval, NOW()) ON CONFLICT (device_id) DO UPDATE SET reason=EXCLUDED.reason, source=EXCLUDED.source, expires_at=EXCLUDED.expires_at, updated_at=NOW()`;
+    res.json({ ok: true });
+  });
+
+app.get('*', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+if (process.env.VERCEL !== '1' && require.main === module) {
+  const port = process.env.PORT || 3000;
+  app.listen(port, () => console.log(`FeaturesticShield on :${port}`));
+}
+module.exports = app;

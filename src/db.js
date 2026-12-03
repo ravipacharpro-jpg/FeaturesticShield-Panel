@@ -1,0 +1,86 @@
+const pg = require('pg');
+const dotenv = require('dotenv');
+dotenv.config();
+
+const { Pool } = pg;
+const rawUrl = process.env.SHIELD_DATABASE_URL || process.env.DATABASE_URL || '';
+const pool = new Pool({
+  connectionString: rawUrl.replace(/([?&])sslmode=[^&]*(&|$)/, (_, p1, p2) => (p2 === '&' ? p1 : '')).replace(/[?&]$/, ''),
+  ssl: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'false' ? { rejectUnauthorized: false } : { rejectUnauthorized: true },
+  max: 5,
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 10000
+});
+
+async function sql(strings, ...values) {
+  let query = '';
+  for (let i = 0; i < strings.length; i++) {
+    query += strings[i];
+    if (i < values.length) query += `$${i + 1}`;
+  }
+  return (await pool.query(query, values)).rows;
+}
+
+let _ready = null;
+async function initDb() {
+  if (_ready) return _ready;
+  _ready = (async () => {
+    await sql`CREATE TABLE IF NOT EXISTS shield_admins (
+      id SERIAL PRIMARY KEY,
+      username VARCHAR(64) UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      role VARCHAR(24) DEFAULT 'admin',
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    )`;
+    await sql`CREATE TABLE IF NOT EXISTS shield_loaders (
+      slug VARCHAR(64) PRIMARY KEY,
+      name VARCHAR(128) DEFAULT '',
+      package_name VARCHAR(128) NOT NULL,
+      login_panel_url TEXT DEFAULT '',
+      sdk_key VARCHAR(128) DEFAULT '',
+      so_url TEXT DEFAULT '',
+      so_url2 TEXT DEFAULT '',
+      sock_url TEXT DEFAULT '',
+      update_url TEXT DEFAULT '',
+      update_version VARCHAR(32) DEFAULT '1.0.0',
+      announcement TEXT DEFAULT '',
+      block_on_tamper BOOLEAN DEFAULT TRUE,
+      enable_watchdog BOOLEAN DEFAULT TRUE,
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    )`;
+    await sql`CREATE TABLE IF NOT EXISTS shield_debug_devices (
+      device_id VARCHAR(256) PRIMARY KEY,
+      note TEXT DEFAULT '',
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    )`;
+    await sql`CREATE TABLE IF NOT EXISTS shield_logs (
+      id BIGSERIAL PRIMARY KEY,
+      ts TIMESTAMPTZ DEFAULT NOW(),
+      pkg VARCHAR(128) DEFAULT '',
+      device_id VARCHAR(256) DEFAULT '',
+      level VARCHAR(24) DEFAULT 'INFO',
+      message TEXT DEFAULT '',
+      source VARCHAR(32) DEFAULT 'sdk'
+    )`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_shield_logs_ts ON shield_logs(id DESC)`;
+    await sql`CREATE TABLE IF NOT EXISTS shield_audit (
+      id BIGSERIAL PRIMARY KEY,
+      ts TIMESTAMPTZ DEFAULT NOW(),
+      actor VARCHAR(64) DEFAULT '',
+      action VARCHAR(64) NOT NULL,
+      details TEXT DEFAULT '',
+      ip VARCHAR(64) DEFAULT ''
+    )`;
+    await sql`CREATE TABLE IF NOT EXISTS shield_bans (
+      device_id VARCHAR(256) PRIMARY KEY,
+      reason TEXT DEFAULT '',
+      source VARCHAR(32) DEFAULT 'internal',
+      expires_at TIMESTAMPTZ,
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    )`;
+    console.log('[Shield DB] schema ready');
+  })().catch(e => { _ready = null; throw e; });
+  return _ready;
+}
+
+module.exports = { sql, initDb, pool };

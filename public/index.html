@@ -1,420 +1,259 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DYNASTY X 2.0 — FeaturesticShield Console</title>
-  <style>
-    :root {
-      --bg: #090710;
-      --sidebar: #0D0A16;
-      --card: #151020;
-      --elevated: #1B1428;
-      --input: #100B19;
-      --primary: #8B42DB;
-      --secondary: #A65CF0;
-      --light: #C5A0FF;
-      --text: #FAF8FF;
-      --text-2: #B7ADC8;
-      --muted: #81758F;
-      --border: #30213F;
-      --success: #34D399;
-      --success-bg: rgba(52, 211, 153, 0.14);
-      --danger: #F87171;
-      --danger-bg: rgba(248, 113, 113, 0.14);
-    }
-    * { box-sizing: border-box; font-family: "Plus Jakarta Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    body { margin: 0; background: radial-gradient(circle at 80% 0%, rgba(139, 66, 219, 0.14), transparent 45%), var(--bg); color: var(--text); min-height: 100vh; }
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
-    ::-webkit-scrollbar-thumb:hover { background: var(--primary); }
-
-    /* Login */
-    .login-wrap { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 20px; }
-    .login-box { width: 100%; max-width: 390px; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 30px; box-shadow: 0 20px 50px rgba(0,0,0,0.6), 0 0 40px rgba(139, 66, 219, 0.14); }
-    .brand-pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; background: rgba(139, 66, 219, 0.15); border: 1px solid rgba(197, 160, 255, 0.25); color: var(--light); font-size: 11px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 14px; }
-    .login-box h1 { font-size: 22px; font-weight: 700; margin: 0 0 6px; }
-    .login-box p { font-size: 13px; color: var(--text-2); margin: 0 0 22px; }
-
-    /* Shell */
-    .shell { display: none; min-height: 100vh; }
-    .sidebar { width: 250px; background: var(--sidebar); border-right: 1px solid var(--border); padding: 22px 16px; display: flex; flex-direction: column; justify-content: space-between; flex-shrink: 0; }
-    .logo-row { display: flex; align-items: center; gap: 10px; padding: 4px 8px 20px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
-    .logo-mark { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, var(--primary), #5B21B6); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; color: #fff; box-shadow: 0 4px 16px rgba(139, 66, 219, 0.4); }
-    .logo-text strong { display: block; font-size: 15px; letter-spacing: 0.3px; }
-    .logo-text span { font-size: 11px; color: var(--light); }
-    .nav-list { display: flex; flex-direction: column; gap: 6px; }
-    .nav-item { display: flex; align-items: center; gap: 11px; padding: 11px 13px; border-radius: 10px; font-size: 13px; font-weight: 500; color: var(--text-2); cursor: pointer; border: 1px solid transparent; transition: all 0.18s ease; }
-    .nav-item svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.8; flex-shrink: 0; }
-    .nav-item:hover { background: rgba(139, 66, 219, 0.1); color: var(--text); }
-    .nav-item.active { background: linear-gradient(90deg, rgba(139, 66, 219, 0.22), rgba(139, 66, 219, 0.06)); color: var(--text); border-color: rgba(139, 66, 219, 0.45); }
-    .nav-item.active svg { stroke: var(--light); }
-    .sidebar-foot { padding: 14px 10px 4px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
-    .avatar { width: 32px; height: 32px; border-radius: 999px; background: var(--elevated); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: var(--light); }
-
-    .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-    .topbar { height: 64px; background: rgba(13, 10, 22, 0.9); border-bottom: 1px solid var(--border); padding: 0 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .crumb { font-size: 12px; color: var(--muted); }
-    .crumb strong { color: var(--text); font-size: 15px; display: block; margin-top: 2px; }
-    .content { padding: 24px; max-width: 1160px; width: 100%; margin: 0 auto; }
-
-    /* KPI Cards */
-    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 22px; }
-    .kpi { background: linear-gradient(145deg, var(--card), #120D1C); border: 1px solid var(--border); border-radius: 14px; padding: 18px; transition: transform 0.18s ease, border-color 0.18s ease; }
-    .kpi.kpi-purple { background: linear-gradient(145deg, #1D1230, #120B1E); border-color: rgba(139, 66, 219, 0.45); }
-    .kpi.kpi-emerald { background: linear-gradient(145deg, #0E1F1C, #0A1412); border-color: rgba(16, 185, 129, 0.35); }
-    .kpi.kpi-amber { background: linear-gradient(145deg, #211910, #140F0A); border-color: rgba(245, 158, 11, 0.35); }
-    .kpi.kpi-emerald .kpi-icon { background: rgba(16, 185, 129, 0.15); border-color: rgba(16, 185, 129, 0.3); color: #34D399; }
-    .kpi.kpi-amber .kpi-icon { background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.3); color: #FBBF24; }
-    .kpi:hover { transform: translateY(-2px); border-color: rgba(197, 160, 255, 0.35); }
-    .kpi-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-    .kpi-label { font-size: 11px; font-weight: 700; letter-spacing: 0.8px; color: var(--text-2); text-transform: uppercase; }
-    .kpi-icon { width: 34px; height: 34px; border-radius: 9px; background: rgba(139, 66, 219, 0.16); border: 1px solid rgba(197, 160, 255, 0.2); display: flex; align-items: center; justify-content: center; color: var(--light); }
-    .kpi-icon svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.8; }
-    .kpi-val { font-size: 28px; font-weight: 700; line-height: 1.1; }
-    .kpi-sub { font-size: 12px; color: var(--success); margin-top: 8px; }
-
-    /* Cards & Forms */
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px; margin-bottom: 20px; }
-    .card-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
-    .card-title { font-size: 16px; font-weight: 600; margin: 0; }
-    .card-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
-    .group-label { font-size: 11px; font-weight: 700; letter-spacing: 0.8px; color: var(--light); text-transform: uppercase; margin: 16px 0 10px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-    .field label { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 6px; font-weight: 500; }
-    input[type="text"], input[type="password"] {
-      width: 100%; padding: 11px 13px; border-radius: 9px; border: 1px solid var(--border);
-      background: var(--input); color: var(--text); font-size: 13px; outline: none; transition: 0.15s ease;
-    }
-    input::placeholder { color: var(--muted); }
-    input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(139, 66, 219, 0.22); }
-
-    .toggle-box { display: flex; gap: 16px; flex-wrap: wrap; background: var(--elevated); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-top: 12px; }
-    .toggle-box label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
-    .toggle-box input[type="checkbox"] { accent-color: var(--primary); width: 16px; height: 16px; }
-
-    button {
-      padding: 11px 18px; border-radius: 9px; border: 0;
-      background: linear-gradient(135deg, var(--primary), #6D28D9);
-      color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; transition: 0.15s ease;
-      box-shadow: 0 4px 16px rgba(139, 66, 219, 0.3);
-    }
-    button:hover { background: linear-gradient(135deg, var(--secondary), var(--primary)); transform: translateY(-1px); }
-    button.secondary { background: var(--elevated); border: 1px solid var(--border); color: var(--text-2); box-shadow: none; }
-    button.danger { background: var(--danger-bg); color: var(--danger); border: 1px solid rgba(248, 113, 113, 0.3); padding: 6px 11px; font-size: 12px; box-shadow: none; }
-    button.edit { background: rgba(139, 66, 219, 0.18); color: var(--light); border: 1px solid rgba(197, 160, 255, 0.3); padding: 6px 11px; font-size: 12px; box-shadow: none; }
-
-    /* Table */
-    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 560px; }
-    th, td { text-align: left; padding: 12px 14px; border-top: 1px solid var(--border); }
-    th { background: var(--elevated); color: var(--light); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; border-top: 0; }
-    tbody tr:hover { background: rgba(139, 66, 219, 0.08); }
-    .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--success-bg); color: var(--success); }
-    .badge.off { background: var(--danger-bg); color: var(--danger); }
-    .actions { display: flex; gap: 6px; }
-    .err { color: var(--danger); font-size: 12px; margin-top: 10px; }
-    .toast { position: fixed; bottom: 20px; right: 20px; background: var(--elevated); border: 1px solid var(--primary); color: var(--text); padding: 11px 16px; border-radius: 10px; font-size: 13px; display: none; box-shadow: 0 10px 28px rgba(0,0,0,0.5); z-index: 99; }
-
-    @media (max-width: 768px) {
-      .shell { flex-direction: column; }
-      .sidebar { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); padding: 12px; }
-      .logo-row, .sidebar-foot { display: none; }
-      .nav-list { flex-direction: row; overflow-x: auto; }
-      .nav-item { white-space: nowrap; padding: 9px 12px; }
-      .content { padding: 16px; }
-    }
-  </style>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>FeaturesticShield — Runtime Console</title>
+<style>
+  :root {
+    --bg:#080B14; --surface:#101625; --card:#141C2E; --elev:#1A2438;
+    --border:rgba(140,170,220,.14); --text:#EAF0FF; --text2:#B9C6E0; --muted:#8493B2;
+    --accent:#A855F7; --accent2:#C084FC; --cyan:#22D3EE; --green:#34D399; --red:#FB7185; --amber:#FBBF24;
+    --r:16px; --rs:11px; --ease:cubic-bezier(.22,1,.36,1);
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  body{background:var(--bg);color:var(--text);font:14px/1.5 Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;min-height:100vh;overflow-x:hidden;-webkit-font-smoothing:antialiased}
+  body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(800px 380px at 10% -5%,rgba(168,85,247,.16),transparent 65%),radial-gradient(600px 340px at 100% 0%,rgba(34,211,238,.09),transparent 65%)}
+  button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none}
+  .hidden{display:none!important}.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+  .wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+  .auth{width:100%;max-width:390px;background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:28px;box-shadow:0 26px 60px rgba(0,0,0,.45);position:relative;overflow:hidden;animation:in .45s var(--ease) both}
+  .auth::before{content:'';position:absolute;top:0;left:12%;right:12%;height:2px;background:linear-gradient(90deg,transparent,var(--accent),var(--cyan),transparent);animation:sweep 5s ease-in-out infinite}
+  .badge{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;background:rgba(168,85,247,.14);border:1px solid rgba(192,132,252,.3);color:var(--accent2);font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--green);animation:pulse 2.6s ease-in-out infinite}
+  .auth h1{font-size:21px;margin:16px 0 4px;font-weight:800;letter-spacing:-.02em}
+  .auth p{color:var(--muted);font-size:13px;margin-bottom:22px}
+  label{display:block;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+  .field{margin-bottom:14px}
+  input[type=text],input[type=password]{width:100%;background:var(--card);border:1px solid var(--border);border-radius:var(--rs);padding:11px 13px;outline:none;transition:border-color .18s,box-shadow .18s}
+  input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(168,85,247,.18)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:10px 16px;border-radius:var(--rs);background:linear-gradient(135deg,var(--accent),#7C3AED);color:#fff;font-weight:700;font-size:12px;letter-spacing:.05em;text-transform:uppercase;transition:transform .14s var(--ease),box-shadow .16s;box-shadow:0 5px 16px rgba(168,85,247,.24)}
+  .btn:hover{transform:translateY(-1px);box-shadow:0 8px 22px rgba(168,85,247,.32)}
+  .btn:active{transform:scale(.97)}.btn.full{width:100%;margin-top:6px}
+  .btn.sec{background:var(--elev);border:1px solid var(--border);color:var(--text2);box-shadow:none}
+  .btn.dgr{background:rgba(251,113,133,.12);border:1px solid rgba(251,113,133,.3);color:var(--red);box-shadow:none}
+  .btn.sm{padding:6px 10px;font-size:11px}
+  .shell{display:none;min-height:100vh}
+  .sidebar{position:fixed;inset:0 auto 0 0;width:240px;background:var(--surface);border-right:1px solid var(--border);padding:18px 12px;display:flex;flex-direction:column;z-index:30;transition:transform .26s var(--ease)}
+  .logo{display:flex;align-items:center;gap:10px;padding:6px 8px 18px;border-bottom:1px solid var(--border);margin-bottom:12px}
+  .logo i{display:flex;width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#6D28D9);align-items:center;justify-content:center;font-style:normal;font-weight:800;box-shadow:0 5px 16px rgba(168,85,247,.3)}
+  .logo strong{display:block;font-size:14px}.logo span{font-size:10px;color:var(--accent2);letter-spacing:.08em;text-transform:uppercase}
+  .nav{display:flex;flex-direction:column;gap:4px}
+  .nav button{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--rs);color:var(--muted);font-weight:600;font-size:13px;text-align:left;transition:background .15s,color .15s}
+  .nav button:hover{background:var(--card);color:var(--text)}
+  .nav button.active{background:rgba(168,85,247,.16);color:var(--accent2)}
+  .nav button::before{content:'';width:3px;height:18px;border-radius:3px;background:var(--accent);opacity:0;transition:opacity .2s}
+  .nav button.active::before{opacity:1}
+  .spacer{flex:1}.foot{padding:12px 8px;border-top:1px solid var(--border);font-size:12px;color:var(--muted)}
+  .main{margin-left:240px;display:flex;flex-direction:column;min-width:0}
+  .top{position:sticky;top:0;z-index:20;height:58px;background:var(--surface);border-bottom:1px solid var(--border);padding:0 20px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .top strong{font-size:15px}.top small{display:block;color:var(--muted);font-size:11px}
+  .menu{display:none;padding:7px;border:1px solid var(--border);border-radius:9px}
+  .content{padding:20px;max-width:1240px;width:100%;margin:0 auto}
+  .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+  .kpi{background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:16px;animation:in .35s var(--ease) both;transition:transform .15s var(--ease),border-color .15s}
+  .kpi:hover{transform:translateY(-2px);border-color:rgba(192,132,252,.4)}
+  .kpi:nth-child(2){animation-delay:.04s}.kpi:nth-child(3){animation-delay:.08s}.kpi:nth-child(4){animation-delay:.12s}
+  .kpi span{font-size:10px;font-weight:800;letter-spacing:.09em;color:var(--muted);text-transform:uppercase}
+  .kpi b{display:block;font-size:26px;margin-top:5px;background:linear-gradient(135deg,var(--text),var(--accent2));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:18px;margin-bottom:16px;animation:in .32s var(--ease) both;position:relative;overflow:hidden}
+  .card h2{font-size:15px;font-weight:800;margin-bottom:3px}.card .sub{font-size:12px;color:var(--muted);margin-bottom:16px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+  .tw{overflow-x:auto;border:1px solid var(--border);border-radius:var(--rs)}
+  table{width:100%;border-collapse:collapse;min-width:560px;font-size:13px}
+  th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--border)}
+  th{background:var(--elev);color:var(--muted);font-size:10px;letter-spacing:.08em;text-transform:uppercase}
+  tr:last-child td{border-bottom:0}tr:hover td{background:rgba(168,85,247,.05)}
+  .pill{display:inline-block;padding:3px 9px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;background:rgba(52,211,153,.13);color:var(--green)}
+  .pill.off{background:rgba(251,113,133,.13);color:var(--red)}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .log{max-height:300px;overflow:auto;font-size:12px}
+  .log div{padding:7px 0;border-top:1px solid var(--border)}
+  .toast{position:fixed;bottom:18px;right:18px;z-index:99;background:var(--elev);border:1px solid var(--accent);color:var(--text);padding:11px 15px;border-radius:10px;font-size:13px;display:none;box-shadow:0 12px 30px rgba(0,0,0,.4);animation:in .2s var(--ease)}
+  @keyframes in{from{opacity:0;transform:translate3d(0,8px,0)}to{opacity:1;transform:none}}
+  @keyframes sweep{0%,100%{transform:translateX(-30%);opacity:.5}50%{transform:translateX(30%);opacity:1}}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+  @media(max-width:900px){
+    .sidebar{transform:translate3d(-100%,0,0)}.sidebar.open{transform:none}.main{margin-left:0}
+    .menu{display:inline-flex}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .content{padding:14px}.top{padding:0 12px}
+  }
+  @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+</style>
 </head>
 <body>
-  <div id="loginView" class="login-wrap">
-    <div class="login-box">
-      <div class="brand-pill">DYNASTY X 2.0</div>
-      <h1>FeaturesticShield</h1>
-      <p>Sign in to manage loaders, keys &amp; runtime shield</p>
-      <div class="field" style="margin-bottom:12px;"><label>Username</label><input id="u" type="text" placeholder="admin" /></div>
-      <div class="field" style="margin-bottom:18px;"><label>Password</label><input id="p" type="password" placeholder="••••••••" /></div>
-      <button style="width:100%;" onclick="login()">Sign In</button>
-      <div id="loginErr" class="err"></div>
-    </div>
+<div id="loginView" class="wrap">
+  <div class="auth">
+    <span class="badge"><span class="dot"></span> System Online</span>
+    <h1>FeaturesticShield</h1>
+    <p>Loader runtime &amp; telemetry console</p>
+    <div class="field"><label>Username</label><input id="u" type="text" autocomplete="username" /></div>
+    <div class="field"><label>Password</label><input id="p" type="password" autocomplete="current-password" /></div>
+    <button class="btn full" id="loginBtn">Sign In</button>
+    <div id="loginErr" style="color:var(--red);font-size:12px;margin-top:10px"></div>
   </div>
+</div>
 
-  <div id="appView" class="shell">
-    <aside class="sidebar">
-      <div>
-        <div class="logo-row">
-          <div class="logo-mark">DX</div>
-          <div class="logo-text"><strong>DYNASTY X</strong><span>FeaturesticShield 2.0</span></div>
-        </div>
-        <div class="nav-list">
-          <div class="nav-item active" onclick="scrollToSection('sec-overview', this)">
-            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-            Overview
-          </div>
-          <div class="nav-item" onclick="scrollToSection('sec-loaders', this)">
-            <svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-            Loaders
-          </div>
-          <div class="nav-item" onclick="scrollToSection('sec-devices', this)">
-            <svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-            Debug Devices
-          </div>
-          <div class="nav-item" onclick="scrollToSection('sec-logs', this)">
-            <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-            Live Logs
-          </div>
-        </div>
-      </div>
-      <div class="sidebar-foot">
-        <div class="avatar">AD</div>
-        <div style="font-size:12px;"><strong style="display:block;">Admin</strong><span style="color:var(--muted);">Dynasty X</span></div>
-      </div>
-    </aside>
-
-    <div class="main">
-      <header class="topbar">
-        <div class="crumb">Dynasty X / Console<strong>Multi-Loader Administration</strong></div>
-        <button class="secondary" onclick="logout()">Sign Out</button>
-      </header>
-
-      <main class="content">
-        <section id="sec-overview" class="kpi-grid">
-          <div class="kpi kpi-purple">
-            <div class="kpi-top"><span class="kpi-label">Active Loaders</span><div class="kpi-icon"><svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/></svg></div></div>
-            <div class="kpi-val" id="statLoaders">0</div>
-            <div class="kpi-sub" style="color:var(--light);">Connected &amp; configured</div>
-          </div>
-          <div class="kpi kpi-emerald">
-            <div class="kpi-top"><span class="kpi-label">Shield Enforced</span><div class="kpi-icon"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div></div>
-            <div class="kpi-val" id="statProtected">0</div>
-            <div class="kpi-sub">Tamper block active</div>
-          </div>
-          <div class="kpi kpi-amber">
-            <div class="kpi-top"><span class="kpi-label">Debug Devices</span><div class="kpi-icon"><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/></svg></div></div>
-            <div class="kpi-val" id="statDevices">0</div>
-            <div class="kpi-sub" style="color:#FBBF24;">Whitelisted IDs</div>
-          </div>
-        </section>
-
-        <section id="sec-loaders" class="card">
-          <div class="card-head">
-            <div><h2 class="card-title">Add / Update Loader</h2><div class="card-sub">Configure loader endpoints, SDK keys, and runtime shield</div></div>
-          </div>
-          <div class="group-label">Loader Information</div>
-          <div class="grid">
-            <div class="field"><label>Slug</label><input id="slug" type="text" placeholder="onecore" /></div>
-            <div class="field"><label>Loader Name</label><input id="name" type="text" placeholder="ONECORE Loader" /></div>
-            <div class="field"><label>Package Name</label><input id="pkg" type="text" placeholder="com.onecore.loader" /></div>
-          </div>
-          <div class="group-label">Download &amp; Panel Configuration</div>
-          <div class="grid">
-            <div class="field"><label>SDK Key</label><input id="sdkKey" type="text" placeholder="ONECORE01" /></div>
-            <div class="field"><label>Login Panel URL</label><input id="loginUrl" type="text" placeholder="https://..." /></div>
-            <div class="field"><label>.so #1 Download URL (Proxied)</label><input id="soUrl" type="text" placeholder="https://..." /></div>
-            <div class="field"><label>.so #2 Download URL (Proxied)</label><input id="soUrl2" type="text" placeholder="https://..." /></div>
-            <div class="field"><label>Sock URL / Endpoint</label><input id="sockUrl" type="text" placeholder="https://... or ws://..." /></div>
-          </div>
-          <div class="group-label">Security Configuration</div>
-          <div class="toggle-box">
-            <label><input id="blockOnTamper" type="checkbox" checked /> Block on Tamper</label>
-            <label><input id="enableWatchdog" type="checkbox" checked /> Enable Watchdog</label>
-          </div>
-          <div style="margin-top:16px;">
-            <button style="width:100%;" onclick="saveLoader()">Save Loader Configuration</button>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card-head">
-            <div><h2 class="card-title">Configured Loaders</h2><div class="card-sub">All `.so` URLs are served via `/api/so/:slug` proxy</div></div>
-            <input id="searchBox" type="text" placeholder="Search slug or package..." style="max-width:240px;" oninput="renderLoaders()" />
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Loader</th><th>Package</th><th>SDK Key</th><th>Shield</th><th>Actions</th></tr>
-              </thead>
-              <tbody id="loadersBody"></tbody>
-            </table>
-          </div>
-        </section>
-
-        <section id="sec-devices" class="card">
-          <div class="card-head">
-            <div><h2 class="card-title">Debug Device Whitelist</h2><div class="card-sub">Unlock specific Device IDs for local debugging</div></div>
-          </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
-            <input id="deviceId" type="text" placeholder="Enter Android Device ID" style="flex:1;min-width:200px;" />
-            <button onclick="addDevice()">Unlock Device</button>
-          </div>
-          <div id="devicesList"></div>
-        </section>
-
-        <section id="sec-logs" class="card">
-          <div class="card-head">
-            <div><h2 class="card-title">Live Telemetry Logs</h2><div class="card-sub">Filter by loader package or severity (archived to Backblaze B2)</div></div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <input id="logPkgFilter" type="text" placeholder="Filter package..." style="max-width:180px;" oninput="loadLogs()" />
-              <button class="secondary" onclick="loadLogs()">Refresh</button>
-            </div>
-          </div>
-          <div id="logsList" style="max-height:280px;overflow-y:auto;font-size:12px;"></div>
-        </section>
-      </main>
+<div id="appView" class="shell hidden">
+  <aside id="sidebar" class="sidebar">
+    <div>
+      <div class="logo"><i>FX</i><div><strong>FEATURESTIC</strong><span>Shield Console</span></div></div>
+      <nav class="nav">
+        <button class="active" data-tab="overview">Overview</button>
+        <button data-tab="loaders">Loaders</button>
+        <button data-tab="devices">Debug Devices</button>
+        <button data-tab="logs">Live Logs</button>
+        <button data-tab="audit">Audit Trail</button>
+      </nav>
     </div>
+    <div><div class="spacer"></div><div class="foot">Signed session · 12h</div>
+      <button class="btn sec sm" style="width:100%;margin-top:8px" id="logoutBtn">Sign Out</button></div>
+  </aside>
+  <div class="main">
+    <header class="top"><div class="row"><button class="menu" id="menuBtn">☰</button><div><strong id="crumb">Overview</strong><small>Runtime shield administration</small></div></div><span class="badge"><span class="dot"></span> ONLINE</span></header>
+    <main class="content">
+      <section class="kpis">
+        <div class="kpi"><span>Active Loaders</span><b id="sLoaders">0</b></div>
+        <div class="kpi"><span>Shield Enforced</span><b id="sShield">0</b></div>
+        <div class="kpi"><span>Debug Devices</span><b id="sDevices">0</b></div>
+        <div class="kpi"><span>Telemetry Logs</span><b id="sLogs">0</b></div>
+      </section>
+
+      <section data-pane="loaders" class="card">
+        <h2>Add / Update Loader</h2><div class="sub">SDK config, .so proxy and runtime flags</div>
+        <div class="grid">
+          <div class="field"><label>Slug</label><input id="f-slug" type="text" /></div>
+          <div class="field"><label>Loader Name</label><input id="f-name" type="text" /></div>
+          <div class="field"><label>Package Name</label><input id="f-pkg" type="text" /></div>
+          <div class="field"><label>SDK Key</label><input id="f-sdk" type="text" /></div>
+          <div class="field"><label>Login Panel URL</label><input id="f-login" type="text" /></div>
+          <div class="field"><label>.so URL #1</label><input id="f-so" type="text" /></div>
+          <div class="field"><label>.so URL #2</label><input id="f-so2" type="text" /></div>
+          <div class="field"><label>Sock URL</label><input id="f-sock" type="text" /></div>
+        </div>
+        <div class="row" style="margin:14px 0">
+          <label class="row" style="text-transform:none;letter-spacing:0"><input id="f-tamper" type="checkbox" checked /> Block on tamper</label>
+          <label class="row" style="text-transform:none;letter-spacing:0"><input id="f-watch" type="checkbox" checked /> Watchdog</label>
+        </div>
+        <button class="btn" id="saveLoader">Save Loader</button>
+      </section>
+
+      <section data-pane="loaders" class="card">
+        <h2>Configured Loaders</h2><div class="sub">Downloads served only via signed tickets</div>
+        <div class="tw"><table><thead><tr><th>Loader</th><th>Package</th><th>SDK Key</th><th>Shield</th><th>Actions</th></tr></thead><tbody id="loadersBody"></tbody></table></div>
+      </section>
+
+      <section data-pane="devices" class="card">
+        <h2>Debug Device Whitelist</h2><div class="sub">Whitelist + signed ticket required to unlock a device</div>
+        <div class="row" style="margin-bottom:12px"><input id="devId" type="text" placeholder="Device ID" style="flex:1;min-width:200px" /><button class="btn" id="addDev">Unlock Device</button></div>
+        <div id="devicesBody"></div>
+      </section>
+
+      <section data-pane="logs" class="card">
+        <div class="row" style="justify-content:space-between"><div><h2>Live Telemetry Logs</h2><div class="sub">Last 100 events</div></div><button class="btn sec sm" id="refreshLogs">Refresh</button></div>
+        <div class="log" id="logsBody"></div>
+      </section>
+
+      <section data-pane="audit" class="card">
+        <h2>Audit Trail</h2><div class="sub">Admin + cross-panel actions (via internal API)</div>
+        <div class="log" id="auditBody"></div>
+      </section>
+    </main>
   </div>
+</div>
+<div id="toast" class="toast"></div>
 
-  <div id="toast" class="toast"></div>
-
-  <script>
-    let token = localStorage.getItem('fs_token') || '';
-    let cachedLoaders = [];
-
-    function toast(msg) {
-      const t = document.getElementById('toast');
-      t.textContent = msg;
-      t.style.display = 'block';
-      setTimeout(() => { t.style.display = 'none'; }, 2400);
-    }
-
-    function scrollToSection(id, el) {
-      document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-      if (el) el.classList.add('active');
-      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
-    }
-
-    async function api(url, opts = {}) {
-      opts.headers = Object.assign({ 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token }, opts.headers || {});
-      const r = await fetch(url, opts);
-      if (r.status === 401) { logout(); throw new Error('Unauthorized'); }
-      return r.json();
-    }
-
-    async function login() {
-      const r = await fetch('/api/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: document.getElementById('u').value.trim(), password: document.getElementById('p').value })
-      });
-      const d = await r.json();
-      if (!r.ok) { document.getElementById('loginErr').textContent = d.error || 'Login failed'; return; }
-      token = d.token;
-      localStorage.setItem('fs_token', token);
-      showApp();
-    }
-
-    function logout() {
-      token = '';
-      localStorage.removeItem('fs_token');
-      document.getElementById('loginView').style.display = 'flex';
-      document.getElementById('appView').style.display = 'none';
-    }
-
-    function renderLoaders() {
-      const q = (document.getElementById('searchBox').value || '').toLowerCase();
-      const filtered = cachedLoaders.filter(l => l.slug.toLowerCase().includes(q) || l.packageName.toLowerCase().includes(q));
-      document.getElementById('loadersBody').innerHTML = filtered.map(l => `
-        <tr>
-          <td><strong>${l.slug}</strong><div style="color:var(--muted);font-size:11px;">${l.name}</div></td>
-          <td>${l.packageName}</td>
-          <td>${l.sdkKey || '-'}</td>
-          <td><span class="badge ${l.blockOnTamper ? '' : 'off'}">${l.blockOnTamper ? 'ACTIVE' : 'OFF'}</span></td>
-          <td class="actions">
-            <button class="edit" onclick="editLoader('${l.slug}')">Edit</button>
-            <button class="danger" onclick="delLoader('${l.slug}')">Delete</button>
-          </td>
-        </tr>
-      `).join('');
-    }
-
-    function editLoader(slug) {
-      const l = cachedLoaders.find(x => x.slug === slug);
-      if (!l) return;
-      document.getElementById('slug').value = l.slug;
-      document.getElementById('name').value = l.name;
-      document.getElementById('pkg').value = l.packageName;
-      document.getElementById('sdkKey').value = l.sdkKey || '';
-      document.getElementById('loginUrl').value = l.loginPanelUrl || '';
-      document.getElementById('soUrl').value = l.soUrl || '';
-      document.getElementById('soUrl2').value = l.soUrl2 || '';
-      document.getElementById('sockUrl').value = l.sockUrl || '';
-      document.getElementById('blockOnTamper').checked = l.blockOnTamper;
-      document.getElementById('enableWatchdog').checked = l.enableWatchdog;
-      document.getElementById('sec-loaders').scrollIntoView({ behavior: 'smooth' });
-    }
-
-    async function showApp() {
-      document.getElementById('loginView').style.display = 'none';
-      document.getElementById('appView').style.display = 'flex';
-      const data = await api('/api/state');
-      cachedLoaders = data.loaders || [];
-      document.getElementById('statLoaders').textContent = cachedLoaders.length;
-      document.getElementById('statProtected').textContent = cachedLoaders.filter(l => l.blockOnTamper).length;
-      document.getElementById('statDevices').textContent = data.debugDevices.length;
-      renderLoaders();
-      document.getElementById('devicesList').innerHTML = data.debugDevices.length
-        ? data.debugDevices.map(d => `
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--border);font-size:13px;">
-            <span>${d}</span>
-            <button class="danger" onclick="delDevice('${d}')">Remove</button>
-          </div>`).join('')
-        : '<div style="color:var(--muted);font-size:13px;">No debug devices whitelisted.</div>';
-      loadLogs();
-    }
-
-    async function loadLogs() {
-      const pkg = (document.getElementById('logPkgFilter')?.value || '').trim();
-      const d = await api('/api/logs' + (pkg ? '?pkg=' + encodeURIComponent(pkg) : ''));
-      const el = document.getElementById('logsList');
-      if (!el) return;
-      el.innerHTML = d.logs.length
-        ? d.logs.map(l => `<div style="padding:8px 0;border-top:1px solid var(--border);"><strong style="color:var(--light);">[${l.level}]</strong> ${l.pkg} · <span style="color:var(--muted);">${l.ts}</span><div>${l.message}</div></div>`).join('')
-        : '<div style="color:var(--muted);">No logs yet.</div>';
-    }
-
-    async function saveLoader() {
-      await api('/api/loaders', {
-        method: 'POST',
-        body: JSON.stringify({
-          slug: document.getElementById('slug').value,
-          name: document.getElementById('name').value,
-          packageName: document.getElementById('pkg').value,
-          sdkKey: document.getElementById('sdkKey').value,
-          loginPanelUrl: document.getElementById('loginUrl').value,
-          soUrl: document.getElementById('soUrl').value,
-          soUrl2: document.getElementById('soUrl2').value,
-          sockUrl: document.getElementById('sockUrl').value,
-          blockOnTamper: document.getElementById('blockOnTamper').checked,
-          enableWatchdog: document.getElementById('enableWatchdog').checked
-        })
-      });
-      toast('Loader saved');
-      showApp();
-    }
-
-    async function delLoader(slug) {
-      await api('/api/loaders/' + encodeURIComponent(slug), { method: 'DELETE' });
-      toast('Loader deleted');
-      showApp();
-    }
-
-    async function addDevice() {
-      const id = document.getElementById('deviceId').value.trim();
-      if (!id) return;
-      await api('/api/debug-devices', { method: 'POST', body: JSON.stringify({ deviceId: id }) });
-      document.getElementById('deviceId').value = '';
-      toast('Device unlocked');
-      showApp();
-    }
-
-    async function delDevice(id) {
-      await api('/api/debug-devices/' + encodeURIComponent(id), { method: 'DELETE' });
-      toast('Device removed');
-      showApp();
-    }
-
-    if (token) showApp().catch(() => {});
-  </script>
+<script>
+let token = localStorage.getItem('fs_token') || '';
+let loaders = [];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';clearTimeout(t._t);t._t=setTimeout(()=>t.style.display='none',2600)}
+async function api(url, opts={}){
+  opts.headers=Object.assign({'Content-Type':'application/json','Authorization':'Bearer '+token},opts.headers||{});
+  const r=await fetch(url,opts);
+  if(r.status===401){logout();throw new Error('Session expired')}
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||'Request failed');
+  return d;
+}
+async function login(){
+  const b={username:document.getElementById('u').value.trim(),password:document.getElementById('p').value};
+  try{
+    const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.error||'Login failed');
+    token=d.token;localStorage.setItem('fs_token',token);
+    document.getElementById('loginErr').textContent='';
+    await boot();
+  }catch(e){document.getElementById('loginErr').textContent=e.message}
+}
+function logout(){token='';localStorage.removeItem('fs_token');document.getElementById('appView').classList.add('hidden');document.getElementById('loginView').classList.remove('hidden')}
+async function boot(){
+  document.getElementById('loginView').classList.add('hidden');
+  document.getElementById('appView').classList.remove('hidden');
+  const d=await api('/api/state');
+  loaders=d.loaders||[];
+  document.getElementById('sLoaders').textContent=loaders.length;
+  document.getElementById('sShield').textContent=loaders.filter(l=>l.block_on_tamper).length;
+  document.getElementById('sDevices').textContent=(d.debugDevices||[]).length;
+  document.getElementById('sLogs').textContent=d.stats?.logs||0;
+  renderLoaders();renderDevices(d.debugDevices||[]);loadLogs();loadAudit();
+}
+function renderLoaders(){
+  document.getElementById('loadersBody').innerHTML=loaders.map(l=>`
+    <tr><td><strong>${esc(l.slug)}</strong><div style="color:var(--muted);font-size:11px">${esc(l.name)}</div></td>
+    <td>${esc(l.package_name)}</td><td class="mono">${esc(l.sdk_key||'-')}</td>
+    <td><span class="pill ${l.block_on_tamper?'':'off'}">${l.block_on_tamper?'ENFORCED':'OFF'}</span></td>
+    <td><div class="row"><button class="btn sec sm" data-edit="${esc(l.slug)}">Edit</button>
+    <button class="btn sec sm" data-ticket="${esc(l.slug)}">SO Link</button>
+    <button class="btn dgr sm" data-del="${esc(l.slug)}">Delete</button></div></td></tr>`).join('')||'<tr><td colspan="5" style="color:var(--muted)">No loaders configured.</td></tr>';
+}
+function editLoader(slug){
+  const l=loaders.find(x=>x.slug===slug);if(!l)return;
+  for(const [k,v] of Object.entries({'f-slug':l.slug,'f-name':l.name,'f-pkg':l.package_name,'f-sdk':l.sdk_key,'f-login':l.login_panel_url,'f-so':l.so_url,'f-so2':l.so_url2,'f-sock':l.sock_url}))document.getElementById(k).value=v||'';
+  document.getElementById('f-tamper').checked=!!l.block_on_tamper;document.getElementById('f-watch').checked=!!l.enable_watchdog;
+  document.querySelector('[data-pane=loaders]').scrollIntoView({behavior:'smooth'});
+}
+async function saveLoader(){
+  const g=id=>document.getElementById(id).value.trim();
+  const b={slug:g('f-slug'),name:g('f-name'),packageName:g('f-pkg'),sdkKey:g('f-sdk'),loginPanelUrl:g('f-login'),soUrl:g('f-so'),soUrl2:g('f-so2'),sockUrl:g('f-sock'),blockOnTamper:document.getElementById('f-tamper').checked,enableWatchdog:document.getElementById('f-watch').checked};
+  try{await api('/api/loaders',{method:'POST',body:JSON.stringify(b)});toast('Loader saved');await boot()}
+  catch(e){toast(e.message)}
+}
+async function soTicket(slug){
+  try{const d=await api('/api/so-ticket/'+encodeURIComponent(slug));toast(location.origin+'/api/so/'+encodeURIComponent(slug)+'?ticket='+d.ticket.slice(0,12)+'… (header x-so-ticket)')}
+  catch(e){toast(e.message)}
+}
+function renderDevices(list){
+  document.getElementById('devicesBody').innerHTML=list.length?list.map(d=>`<div class="row" style="justify-content:space-between;padding:9px 0;border-top:1px solid var(--border)"><span class="mono">${esc(d.device_id)}</span><button class="btn dgr sm" data-ddev="${esc(d.device_id)}">Remove</button></div>`).join(''):'<div style="color:var(--muted);font-size:13px">No debug devices.</div>';
+}
+async function loadLogs(){
+  try{const d=await api('/api/logs');document.getElementById('logsBody').innerHTML=d.logs.length?d.logs.map(l=>`<div><strong style="color:var(--accent2)">[${esc(l.level)}]</strong> ${esc(l.pkg)} · <span style="color:var(--muted)">${esc(l.ts)}</span><div>${esc(l.message)}</div></div>`).join(''):'<div style="color:var(--muted)">No logs yet.</div>'}
+  catch(e){toast(e.message)}
+}
+async function loadAudit(){
+  try{const d=await api('/api/audit');document.getElementById('auditBody').innerHTML=(d.audit||[]).map(a=>`<div><strong>${esc(a.actor)}</strong> · ${esc(a.action)} · <span style="color:var(--muted)">${esc(a.ts)}</span><div>${esc(a.details)}</div></div>`).join('')||'<div style="color:var(--muted)">No actions recorded.</div>'}
+  catch(e){}
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.edit)return editLoader(b.dataset.edit);
+  if(b.dataset.del){if(confirm('Delete loader '+b.dataset.del+'?')){await api('/api/loaders/'+encodeURIComponent(b.dataset.del),{method:'DELETE'});toast('Deleted');await boot()}return}
+  if(b.dataset.ticket)return soTicket(b.dataset.ticket);
+  if(b.dataset.ddev){await api('/api/debug-devices/'+encodeURIComponent(b.dataset.ddev),{method:'DELETE'});toast('Removed');await boot();return}
+  if(b.dataset.tab){document.querySelectorAll('.nav button').forEach(n=>n.classList.toggle('active',n===b));document.getElementById('crumb').textContent=b.textContent;document.querySelectorAll('[data-pane]').forEach(s=>s.classList.toggle('hidden',s.dataset.pane!==b.dataset.tab));document.getElementById('sidebar').classList.remove('open');return}
+});
+document.getElementById('loginBtn').addEventListener('click',login);
+document.getElementById('logoutBtn').addEventListener('click',logout);
+document.getElementById('menuBtn').addEventListener('click',()=>document.getElementById('sidebar').classList.toggle('open'));
+document.getElementById('saveLoader').addEventListener('click',saveLoader);
+document.getElementById('refreshLogs').addEventListener('click',loadLogs);
+document.getElementById('addDev').addEventListener('click',async()=>{
+  const id=document.getElementById('devId').value.trim();if(!id)return;
+  try{await api('/api/debug-devices',{method:'POST',body:JSON.stringify({deviceId:id})});document.getElementById('devId').value='';toast('Device unlocked');await boot()}
+  catch(e){toast(e.message)}
+});
+if(token)boot().catch(()=>logout());
+</script>
 </body>
 </html>
