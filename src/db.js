@@ -27,7 +27,11 @@ async function initDb() {
   _ready = (async () => {
     // Fast path: skip ~10 DDL round-trips on every cold start.
     const probe = await sql`SELECT to_regclass('public.shield_loaders') AS tbl`;
-    if (probe[0]?.tbl) return;
+    if (probe[0]?.tbl) {
+      await sql`ALTER TABLE shield_logs ADD COLUMN IF NOT EXISTS tag VARCHAR(32) DEFAULT 'info'`;
+      await sql`CREATE INDEX IF NOT EXISTS idx_shield_logs_tag ON shield_logs(tag, id DESC)`;
+      return;
+    }
     await sql`CREATE TABLE IF NOT EXISTS shield_admins (
       id SERIAL PRIMARY KEY,
       username VARCHAR(64) UNIQUE NOT NULL,
@@ -63,9 +67,12 @@ async function initDb() {
       device_id VARCHAR(256) DEFAULT '',
       level VARCHAR(24) DEFAULT 'INFO',
       message TEXT DEFAULT '',
-      source VARCHAR(32) DEFAULT 'sdk'
+      source VARCHAR(32) DEFAULT 'sdk',
+      tag VARCHAR(32) DEFAULT 'info'
     )`;
+    await sql`ALTER TABLE shield_logs ADD COLUMN IF NOT EXISTS tag VARCHAR(32) DEFAULT 'info'`;
     await sql`CREATE INDEX IF NOT EXISTS idx_shield_logs_ts ON shield_logs(id DESC)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_shield_logs_tag ON shield_logs(tag, id DESC)`;
     await sql`CREATE TABLE IF NOT EXISTS shield_audit (
       id BIGSERIAL PRIMARY KEY,
       ts TIMESTAMPTZ DEFAULT NOW(),

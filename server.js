@@ -219,15 +219,68 @@ app.get('/api/config', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-function cleanText(v, n = 2000) { return String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').slice(0, n); }
-async function storeLog(entry) {
-  await sql`INSERT INTO shield_logs (ts, pkg, device_id, level, message, source) VALUES (${entry.ts || new Date().toISOString()}, ${cleanText(entry.pkg,128)}, ${cleanText(entry.deviceId,256)}, ${cleanText(entry.level,24)}, ${cleanText(entry.message,2000)}, ${cleanText(entry.source,32)})`;
+function cleanText(v, n = 8000) { return String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').slice(0, n); }
+function classifyTag(entry) {
+  const t = String(entry?.tag || '').trim().toLowerCase();
+  if (['so crash', 'sdk crash', 'loader crash', 'info'].includes(t)) return t;
+  const text = `${entry?.message || ''} ${entry?.pkg || ''} ${entry?.source || ''}`;
+  if (/lib[a-z0-9_.-]*\.so|sigsegv|sigbus|native|fault.offset| crash/i.test(text)) return 'so crash';
+  if (/sdk|aar|mundo|microg|gms/i.test(text)) return 'sdk crash';
+  if (/loader|connect|login|session|auth/i.test(text)) return 'loader crash';
+  return 'info';
 }
-app.post('/api/logs', rateLimit('logs', 60, 60 * 1000), async (req, res) => {
+async function archiveLogToB2(entry) {
+  const keyId = process.env.B2_KEY_ID, appKey = process.env.B2_APP_KEY, bucketId = process.env.B2_BUCKET_ID;
+  if (!keyId || !appKey || !bucketId) return;
+  try {
+    const authRes = await fetch('https://api.backblazeb2.com/b2api/v2/b2_authorize_account', {
+      headers: { Authorization: 'Basic ' + Buffer.from(`${keyId}:${appKey}`).toString('base64') },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!authRes.ok) return;
+    const auth = await authRes.json();
+    const upRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_get_upload_url`, {
+      method: 'POST', headers: { Authorization: auth.authorizationToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bucketId }), signal: AbortSignal.timeout(8000)
+    });
+    if (!upRes.ok) return;
+    const up = await upRes.json();
+    const body = Buffer.from(JSON.stringify(entry));
+    const day = new Date(entry.ts || Date.now()).toISOString().slice(0, 10);
+    const fileName = `logs/${day}/${Date.now()}-${String(entry.tag || 'info').replace(/\s+/g, '-')}.json`;
+    await fetch(up.uploadUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: up.authorizationToken,
+        'X-Bz-File-Name': encodeURIComponent(fileName),
+        'Content-Type': 'application/json',
+        'X-Bz-Content-Sha1': crypto.createHash('sha1').update(body).digest('hex')
+      },
+      body, signal: AbortSignal.timeout(8000)
+    });
+  } catch (_) {}
+}
+async function storeLog(entry) {
+  const full = {
+    ts: entry.ts || new Date().toISOString(),
+    pkg: cleanText(entry.pkg, 128),
+    device_id: cleanText(entry.deviceId || entry.device_id, 256),
+    level: cleanText(entry.level || 'INFO', 24),
+    message: cleanText(entry.message, 8000),
+    source: cleanText(entry.source || 'sdk', 32),
+    tag: classifyTag(entry)
+  };
+  await sql`
+    INSERT INTO shield_logs (ts, pkg, device_id, level, message, source, tag)
+    VALUES (${full.ts}, ${full.pkg}, ${full.device_id}, ${full.level}, ${full.message}, ${full.source}, ${full.tag})
+  `;
+  archiveLogToB2(full).catch(() => {});
+}
+app.post('/api/logs', rateLimit('logs', 120, 60 * 1000), async (req, res) => {
   try {
     const b = req.body || {};
     if (!b.message && !b.stacktrace) return res.status(400).json({ error: 'empty log' });
-    await storeLog({ ...b, message: b.message || b.stacktrace, source: 'sdk' });
+    await storeLog({ ...b, message: b.message || b.stacktrace, source: String(b.source || 'sdk') });
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -235,10 +288,12 @@ app.post('/api/logs', rateLimit('logs', 60, 60 * 1000), async (req, res) => {
 app.get('/api/logs', requireAuth, async (req, res) => {
   const pkg = String(req.query.pkg || '').slice(0,128);
   const level = String(req.query.level || '').slice(0,24);
+  const tag = String(req.query.tag || '').slice(0,32);
   const limit = Math.min(parseInt(req.query.limit) || 100, 300);
   const rows = await sql`
     SELECT * FROM shield_logs
     WHERE (${pkg} = '' OR pkg = ${pkg}) AND (${level} = '' OR level = ${level})
+      AND (${tag} = '' OR tag = ${tag})
     ORDER BY id DESC LIMIT ${limit}
   `;
   res.json({ logs: rows });

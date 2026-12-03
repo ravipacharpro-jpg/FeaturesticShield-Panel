@@ -39,6 +39,7 @@
   .logo i{display:flex;width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#6D28D9);align-items:center;justify-content:center;font-style:normal;font-weight:800;box-shadow:0 5px 16px rgba(168,85,247,.3)}
   .logo strong{display:block;font-size:14px}.logo span{font-size:10px;color:var(--accent2);letter-spacing:.08em;text-transform:uppercase}
   .nav{display:flex;flex-direction:column;gap:4px}
+  .nav-section{font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--text-4);padding:12px 12px 4px}
   .nav button{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--rs);color:var(--muted);font-weight:600;font-size:13px;text-align:left;transition:background .15s,color .15s}
   .nav button:hover{background:var(--card);color:var(--text)}
   .nav button.active{background:rgba(168,85,247,.16);color:var(--accent2)}
@@ -109,6 +110,21 @@
     .tw { contain: layout style; }
     .toast { animation: shToast 0.24s var(--ease) both; }
     .log > div { animation: shIn 0.18s var(--ease) both; }
+    .log-row{display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-top:1px solid var(--border)}
+    .log-row:first-child{border-top:0}
+    .log-main{flex:1;min-width:0}
+    .log-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px}
+    .tag-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;border:1px solid transparent;white-space:nowrap}
+    .tag-so{background:rgba(251,113,133,.14);color:#FB7185;border-color:rgba(251,113,133,.28)}
+    .tag-sdk{background:rgba(168,85,247,.16);color:var(--accent2);border-color:rgba(168,85,247,.3)}
+    .tag-loader{background:rgba(34,211,238,.14);color:var(--cyan);border-color:rgba(34,211,238,.28)}
+    .tag-info{background:rgba(52,211,153,.13);color:var(--success);border-color:rgba(52,211,153,.25)}
+    .dl{flex-shrink:0;padding:4px 9px;border-radius:7px;border:1px solid var(--border);background:var(--elev);color:var(--text2);font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;transition:transform .14s,border-color .14s}
+    .dl:hover{transform:translate3d(0,-1px,0);border-color:var(--accent);color:var(--text)}
+    .premium-card{background:linear-gradient(145deg,var(--card),var(--elev));border:1px solid var(--border);border-radius:18px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+    .content{padding-top:18px}
+    .card h2{font-size:16px;letter-spacing:-.01em}
+    .field input,.field select{font-size:14px}
     @keyframes shIn {
       from { opacity: 0; transform: translate3d(0, 6px, 0); }
       to { opacity: 1; transform: translate3d(0, 0, 0); }
@@ -140,9 +156,12 @@
     <div>
       <div class="logo"><i>FX</i><div><strong>FEATURESTIC</strong><span>Shield Console</span></div></div>
       <nav class="nav">
+        <div class="nav-section">Operations</div>
         <button class="active" data-tab="overview">Overview</button>
         <button data-tab="loaders">Loaders</button>
+        <div class="nav-section">Security</div>
         <button data-tab="devices">Debug Devices</button>
+        <div class="nav-section">Monitoring</div>
         <button data-tab="logs">Live Logs</button>
         <button data-tab="audit">Audit Trail</button>
       </nav>
@@ -153,11 +172,16 @@
   <div class="main">
     <header class="top"><div class="row"><button class="menu" id="menuBtn">☰</button><div><strong id="crumb">Overview</strong><small>Runtime shield administration</small></div></div><span class="badge"><span class="dot"></span> ONLINE</span></header>
     <main class="content">
-      <section class="kpis">
+      <section class="kpis" data-pane="overview">
         <div class="kpi"><span>Active Loaders</span><b id="sLoaders">0</b></div>
         <div class="kpi"><span>Shield Enforced</span><b id="sShield">0</b></div>
         <div class="kpi"><span>Debug Devices</span><b id="sDevices">0</b></div>
         <div class="kpi"><span>Telemetry Logs</span><b id="sLogs">0</b></div>
+      </section>
+
+      <section data-pane="overview" class="card premium-card">
+        <div class="row" style="justify-content:space-between"><div><h2>Recent Telemetry</h2><div class="sub">Latest tagged events from loaders &amp; SDK</div></div><button class="btn sec sm" id="goLogsBtn">View All Logs</button></div>
+        <div class="log" id="recentLogsBody" style="max-height:230px"></div>
       </section>
 
       <section data-pane="loaders" class="card">
@@ -191,7 +215,19 @@
       </section>
 
       <section data-pane="logs" class="card">
-        <div class="row" style="justify-content:space-between"><div><h2>Live Telemetry Logs</h2><div class="sub">Last 100 events</div></div><button class="btn sec sm" id="refreshLogs">Refresh</button></div>
+        <div class="row" style="justify-content:space-between">
+          <div><h2>Live Telemetry Logs</h2><div class="sub">Loader start → end, SDK &amp; native events • archived to B2</div></div>
+          <div class="row" style="margin:0">
+            <select id="logTagFilter" class="select" style="width:auto;padding:7px 10px;font-size:12px">
+              <option value="">All Tags</option>
+              <option value="so crash">.so Crash</option>
+              <option value="sdk crash">SDK Crash</option>
+              <option value="loader crash">Loader Crash</option>
+              <option value="info">Info</option>
+            </select>
+            <button class="btn sec sm" id="refreshLogs">Refresh</button>
+          </div>
+        </div>
         <div class="log" id="logsBody"></div>
       </section>
 
@@ -238,7 +274,7 @@ async function boot(){
   document.getElementById('sShield').textContent=loaders.filter(l=>l.block_on_tamper).length;
   document.getElementById('sDevices').textContent=(d.debugDevices||[]).length;
   document.getElementById('sLogs').textContent=d.stats?.logs||0;
-  renderLoaders();renderDevices(d.debugDevices||[]);loadLogs();loadAudit();
+  renderLoaders();renderDevices(d.debugDevices||[]);loadLogs();loadAudit();applyTab('overview');
 }
 function renderLoaders(){
   document.getElementById('loadersBody').innerHTML=loaders.map(l=>`
@@ -268,9 +304,54 @@ async function soTicket(slug){
 function renderDevices(list){
   document.getElementById('devicesBody').innerHTML=list.length?list.map(d=>`<div class="row" style="justify-content:space-between;padding:9px 0;border-top:1px solid var(--border)"><span class="mono">${esc(d.device_id)}</span><button class="btn dgr sm" data-ddev="${esc(d.device_id)}">Remove</button></div>`).join(''):'<div style="color:var(--muted);font-size:13px">No debug devices.</div>';
 }
+let _logsCache = [];
+function tagClass(tag){
+  if(tag==='so crash')return 'tag-so';
+  if(tag==='sdk crash')return 'tag-sdk';
+  if(tag==='loader crash')return 'tag-loader';
+  return 'tag-info';
+}
+function logRow(l, compact){
+  return `<div class="log-row">
+    <div class="log-main">
+      <div class="log-meta">
+        <span class="tag-badge ${tagClass(l.tag)}">${esc(l.tag||'info')}</span>
+        <strong style="color:var(--accent2);font-size:11px">[${esc(l.level||'INFO')}]</strong>
+        <span style="font-size:11px;color:var(--text2)">${esc(l.pkg||'-')}</span>
+        <span style="font-size:10px;color:var(--muted)">${esc(l.ts||'')}</span>
+      </div>
+      <div style="font-size:12px;color:var(--text2);word-break:break-word;${compact?'max-height:52px;overflow:hidden':''}">${esc(l.message||'')}</div>
+    </div>
+    ${compact?'':`<button class="dl" onclick="downloadLog(${Number(l.id)})">Download</button>`}
+  </div>`;
+}
+function downloadLog(id){
+  const l=_logsCache.find(x=>x.id===id); if(!l)return;
+  const text=JSON.stringify(l,null,2);
+  const blob=new Blob([text],{type:'application/json'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download=`shield-log-${l.id}-${String(l.tag||'info').replace(/\s+/g,'-')}.json`;
+  document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  toast('Log downloaded');
+}
 async function loadLogs(){
-  try{const d=await api('/api/logs');document.getElementById('logsBody').innerHTML=d.logs.length?d.logs.map(l=>`<div><strong style="color:var(--accent2)">[${esc(l.level)}]</strong> ${esc(l.pkg)} · <span style="color:var(--muted)">${esc(l.ts)}</span><div>${esc(l.message)}</div></div>`).join(''):'<div style="color:var(--muted)">No logs yet.</div>'}
-  catch(e){toast(e.message)}
+  const tag=(document.getElementById('logTagFilter')?.value||'').trim();
+  try{
+    const d=await api('/api/logs'+(tag?'?tag='+encodeURIComponent(tag):''));
+    _logsCache=d.logs||[];
+    const el=document.getElementById('logsBody');
+    if(el)el.innerHTML=_logsCache.length?_logsCache.map(l=>logRow(l,false)).join(''):'<div style="color:var(--muted)">No logs for this tag.</div>';
+    const recent=document.getElementById('recentLogsBody');
+    if(recent)recent.innerHTML=_logsCache.length?_logsCache.slice(0,5).map(l=>logRow(l,true)).join(''):'<div style="color:var(--muted)">No logs yet.</div>';
+  }catch(e){toast(e.message)}
+}
+function applyTab(tab, btn){
+  const buttons=document.querySelectorAll('.nav button');
+  buttons.forEach(n=>n.classList.toggle('active', btn ? n===btn : n.dataset.tab===tab));
+  const active=btn||document.querySelector(`.nav button[data-tab="${tab}"]`);
+  const crumb=document.getElementById('crumb'); if(crumb&&active)crumb.textContent=active.textContent.trim();
+  document.querySelectorAll('[data-pane]').forEach(p=>p.classList.toggle('hidden',p.dataset.pane!==tab));
+  document.getElementById('sidebar')?.classList.remove('open');
 }
 async function loadAudit(){
   try{const d=await api('/api/audit');document.getElementById('auditBody').innerHTML=(d.audit||[]).map(a=>`<div><strong>${esc(a.actor)}</strong> · ${esc(a.action)} · <span style="color:var(--muted)">${esc(a.ts)}</span><div>${esc(a.details)}</div></div>`).join('')||'<div style="color:var(--muted)">No actions recorded.</div>'}
@@ -282,13 +363,15 @@ document.addEventListener('click',async e=>{
   if(b.dataset.del){if(confirm('Delete loader '+b.dataset.del+'?')){await api('/api/loaders/'+encodeURIComponent(b.dataset.del),{method:'DELETE'});toast('Deleted');await boot()}return}
   if(b.dataset.ticket)return soTicket(b.dataset.ticket);
   if(b.dataset.ddev){await api('/api/debug-devices/'+encodeURIComponent(b.dataset.ddev),{method:'DELETE'});toast('Removed');await boot();return}
-  if(b.dataset.tab){const overview=b.dataset.tab==='overview';document.querySelectorAll('.nav button').forEach(n=>n.classList.toggle('active',n===b));document.getElementById('crumb').textContent=b.textContent;document.querySelectorAll('[data-pane]').forEach(s=>s.classList.toggle('hidden',!overview&&s.dataset.pane!==b.dataset.tab));document.getElementById('sidebar').classList.remove('open');return}
+  if(b.dataset.tab){applyTab(b.dataset.tab, b);return}
 });
 document.getElementById('loginBtn').addEventListener('click',login);
 document.getElementById('logoutBtn').addEventListener('click',logout);
 document.getElementById('menuBtn').addEventListener('click',()=>document.getElementById('sidebar').classList.toggle('open'));
 document.getElementById('saveLoader').addEventListener('click',saveLoader);
 document.getElementById('refreshLogs').addEventListener('click',loadLogs);
+document.getElementById('logTagFilter').addEventListener('change',loadLogs);
+document.getElementById('goLogsBtn').addEventListener('click',()=>applyTab('logs'));
 document.getElementById('addDev').addEventListener('click',async()=>{
   const id=document.getElementById('devId').value.trim();if(!id)return;
   try{await api('/api/debug-devices',{method:'POST',body:JSON.stringify({deviceId:id})});document.getElementById('devId').value='';toast('Device unlocked');await boot()}
