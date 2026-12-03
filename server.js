@@ -229,36 +229,45 @@ function classifyTag(entry) {
   if (/loader|connect|login|session|auth/i.test(text)) return 'loader crash';
   return 'info';
 }
+let _b2Auth = null, _b2Upload = null;
 async function archiveLogToB2(entry) {
   const keyId = process.env.B2_KEY_ID, appKey = process.env.B2_APP_KEY, bucketId = process.env.B2_BUCKET_ID;
   if (!keyId || !appKey || !bucketId) return;
   try {
-    const authRes = await fetch('https://api.backblazeb2.com/b2api/v2/b2_authorize_account', {
-      headers: { Authorization: 'Basic ' + Buffer.from(`${keyId}:${appKey}`).toString('base64') },
-      signal: AbortSignal.timeout(6000)
-    });
-    if (!authRes.ok) return;
-    const auth = await authRes.json();
-    const upRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_get_upload_url`, {
-      method: 'POST', headers: { Authorization: auth.authorizationToken, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bucketId }), signal: AbortSignal.timeout(6000)
-    });
-    if (!upRes.ok) return;
-    const up = await upRes.json();
+    if (!_b2Auth || Date.now() - _b2Auth.ts > 6 * 3600 * 1000) {
+      const r = await fetch('https://api.backblazeb2.com/b2api/v2/b2_authorize_account', {
+        headers: { Authorization: 'Basic ' + Buffer.from(`${keyId}:${appKey}`).toString('base64') },
+        signal: AbortSignal.timeout(6000)
+      });
+      if (!r.ok) return;
+      const a = await r.json();
+      _b2Auth = { ts: Date.now(), apiUrl: a.apiUrl, token: a.authorizationToken };
+    }
+    if (!_b2Upload || Date.now() - _b2Upload.ts > 20 * 60 * 1000) {
+      const r = await fetch(`${_b2Auth.apiUrl}/b2api/v2/b2_get_upload_url`, {
+        method: 'POST',
+        headers: { Authorization: _b2Auth.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bucketId }), signal: AbortSignal.timeout(6000)
+      });
+      if (!r.ok) { _b2Auth = null; return; }
+      const u = await r.json();
+      _b2Upload = { ts: Date.now(), url: u.uploadUrl, token: u.authorizationToken };
+    }
     const body = Buffer.from(JSON.stringify(entry));
     const day = new Date(entry.ts || Date.now()).toISOString().slice(0, 10);
     const fileName = `logs/${day}/${Date.now()}-${String(entry.tag || 'info').replace(/\s+/g, '-')}.json`;
-    await fetch(up.uploadUrl, {
+    const r = await fetch(_b2Upload.url, {
       method: 'POST',
       headers: {
-        Authorization: up.authorizationToken,
+        Authorization: _b2Upload.token,
         'X-Bz-File-Name': encodeURIComponent(fileName),
         'Content-Type': 'application/json',
         'X-Bz-Content-Sha1': crypto.createHash('sha1').update(body).digest('hex')
       },
       body, signal: AbortSignal.timeout(6000)
     });
-  } catch (_) {}
+    if (!r.ok) _b2Upload = null;
+  } catch (_) { _b2Upload = null; }
 }
 async function storeLog(entry) {
   const full = {
