@@ -142,8 +142,23 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
   const slug = String(b.slug || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
   const pkg = String(b.packageName || '').trim();
   if (!slug || !pkg) return res.status(400).json({ error: 'slug and packageName required' });
-  const urlOk = v => !v || /^https?:\/\//i.test(String(v));
-  if (![b.soUrl, b.soUrl2, b.updateUrl, b.loginPanelUrl, b.sockUrl].every(urlOk)) return res.status(400).json({ error: 'URLs must start with http(s)' });
+  const normUrl = (v, allowWs = false) => {
+    const s = String(v || '').trim();
+    if (!s) return '';
+    const ok = allowWs ? /^(https?|wss?):\/\//i : /^https?:\/\//i;
+    if (ok.test(s)) return s;
+    if (/^(javascript|data|file):/i.test(s)) return null;
+    if (/^[a-z0-9.-]+(:\d+)?(\/|$)/i.test(s)) return 'https://' + s;
+    return null;
+  };
+  const loginUrl = normUrl(b.loginPanelUrl);
+  const soUrl = normUrl(b.soUrl);
+  const soUrl2 = normUrl(b.soUrl2);
+  const sockUrl = normUrl(b.sockUrl, true);
+  if ([loginUrl, soUrl, soUrl2, sockUrl].some(v => v === null)) {
+    return res.status(400).json({ error: 'Invalid URL. Use http(s)://, ws(s):// for sock, or a plain domain.' });
+  }
+  b.loginPanelUrl = loginUrl; b.soUrl = soUrl; b.soUrl2 = soUrl2; b.sockUrl = sockUrl;
   await sql`
     INSERT INTO shield_loaders (slug, name, package_name, login_panel_url, sdk_key, so_url, so_url2, sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog, updated_at)
     VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${String(b.sdkKey || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, NOW())
