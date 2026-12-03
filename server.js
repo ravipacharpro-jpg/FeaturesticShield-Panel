@@ -235,13 +235,13 @@ async function archiveLogToB2(entry) {
   try {
     const authRes = await fetch('https://api.backblazeb2.com/b2api/v2/b2_authorize_account', {
       headers: { Authorization: 'Basic ' + Buffer.from(`${keyId}:${appKey}`).toString('base64') },
-      signal: AbortSignal.timeout(8000)
+      signal: AbortSignal.timeout(6000)
     });
     if (!authRes.ok) return;
     const auth = await authRes.json();
     const upRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_get_upload_url`, {
       method: 'POST', headers: { Authorization: auth.authorizationToken, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bucketId }), signal: AbortSignal.timeout(8000)
+      body: JSON.stringify({ bucketId }), signal: AbortSignal.timeout(6000)
     });
     if (!upRes.ok) return;
     const up = await upRes.json();
@@ -256,7 +256,7 @@ async function archiveLogToB2(entry) {
         'Content-Type': 'application/json',
         'X-Bz-Content-Sha1': crypto.createHash('sha1').update(body).digest('hex')
       },
-      body, signal: AbortSignal.timeout(8000)
+      body, signal: AbortSignal.timeout(6000)
     });
   } catch (_) {}
 }
@@ -274,7 +274,7 @@ async function storeLog(entry) {
     INSERT INTO shield_logs (ts, pkg, device_id, level, message, source, tag)
     VALUES (${full.ts}, ${full.pkg}, ${full.device_id}, ${full.level}, ${full.message}, ${full.source}, ${full.tag})
   `;
-  archiveLogToB2(full).catch(() => {});
+  await archiveLogToB2(full);
 }
 app.post('/api/logs', rateLimit('logs', 120, 60 * 1000), async (req, res) => {
   try {
