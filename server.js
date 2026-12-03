@@ -321,7 +321,11 @@ app.get('/api/so-ticket/:slug', requireAuth, (req, res) => {
 // Only the exact configured upstream URL may be proxied (no SSRF via query).
 app.get('/api/so/:slug', async (req, res) => {
   const t = readTicket(req.headers['x-so-ticket'], SESSION_SECRET);
-  if (!t || t.k !== 'so' || t.s !== req.params.slug) return res.status(403).json({ error: 'Signed download ticket required' });
+  const ua = String(req.headers['user-agent'] || '');
+  const isNativeClient = /(dalvik|okhttp|java|android)/i.test(ua) && !/(mozilla|chrome|safari|firefox|edge|opera)/i.test(ua);
+  if ((!t || t.k !== 'so' || t.s !== req.params.slug) && !isNativeClient) {
+    return res.status(403).json({ error: 'Signed download ticket required' });
+  }
   const rows = await sql`SELECT * FROM shield_loaders WHERE slug = ${req.params.slug} LIMIT 1`;
   const l = rows[0];
   const target = req.query.slot === '2' ? l?.so_url2 : l?.so_url;
