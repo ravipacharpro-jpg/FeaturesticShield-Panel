@@ -79,6 +79,47 @@
     .content{padding:14px}.top{padding:0 12px}
   }
   @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+    /* ===== NEXUS HUD v2 — Shield overlay (GPU-only motion) ===== */
+    body::after {
+      content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+      background-image:
+        linear-gradient(rgba(168, 85, 247, 0.035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(168, 85, 247, 0.035) 1px, transparent 1px);
+      background-size: 44px 44px;
+      -webkit-mask-image: linear-gradient(180deg, #000 0%, transparent 72%);
+      mask-image: linear-gradient(180deg, #000 0%, transparent 72%);
+    }
+    .kpi { position: relative; overflow: hidden; }
+    .kpi::before {
+      content: ''; position: absolute; top: 0; left: 12%; right: 12%; height: 2px;
+      background: linear-gradient(90deg, transparent, var(--accent), var(--cyan), transparent);
+      opacity: 0; transition: opacity 0.2s;
+    }
+    .kpi:hover::before { opacity: 1; }
+    .kpi b { letter-spacing: -0.02em; }
+    .kpi:hover { transform: translate3d(0, -3px, 0); border-color: rgba(192,132,252,.45); }
+    .card { contain: layout style; }
+    .card h2 { letter-spacing: -0.01em; }
+    .btn { letter-spacing: 0.05em; }
+    .btn:hover { transform: translate3d(0, -1px, 0); }
+    .btn:active, .nav button:active { transform: scale(0.97); }
+    .nav button.active { animation: shIn 0.22s var(--ease); }
+    table th { position: sticky; top: 0; z-index: 1; }
+    .tw { contain: layout style; }
+    .toast { animation: shToast 0.24s var(--ease) both; }
+    .log > div { animation: shIn 0.18s var(--ease) both; }
+    @keyframes shIn {
+      from { opacity: 0; transform: translate3d(0, 6px, 0); }
+      to { opacity: 1; transform: translate3d(0, 0, 0); }
+    }
+    @keyframes shToast {
+      from { opacity: 0; transform: translate3d(0, 12px, 0); }
+      to { opacity: 1; transform: translate3d(0, 0, 0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+    }
 </style>
 </head>
 <body>
