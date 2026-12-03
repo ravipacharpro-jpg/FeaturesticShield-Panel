@@ -282,7 +282,7 @@ document.addEventListener('click',async e=>{
   if(b.dataset.del){if(confirm('Delete loader '+b.dataset.del+'?')){await api('/api/loaders/'+encodeURIComponent(b.dataset.del),{method:'DELETE'});toast('Deleted');await boot()}return}
   if(b.dataset.ticket)return soTicket(b.dataset.ticket);
   if(b.dataset.ddev){await api('/api/debug-devices/'+encodeURIComponent(b.dataset.ddev),{method:'DELETE'});toast('Removed');await boot();return}
-  if(b.dataset.tab){document.querySelectorAll('.nav button').forEach(n=>n.classList.toggle('active',n===b));document.getElementById('crumb').textContent=b.textContent;document.querySelectorAll('[data-pane]').forEach(s=>s.classList.toggle('hidden',s.dataset.pane!==b.dataset.tab));document.getElementById('sidebar').classList.remove('open');return}
+  if(b.dataset.tab){const overview=b.dataset.tab==='overview';document.querySelectorAll('.nav button').forEach(n=>n.classList.toggle('active',n===b));document.getElementById('crumb').textContent=b.textContent;document.querySelectorAll('[data-pane]').forEach(s=>s.classList.toggle('hidden',!overview&&s.dataset.pane!==b.dataset.tab));document.getElementById('sidebar').classList.remove('open');return}
 });
 document.getElementById('loginBtn').addEventListener('click',login);
 document.getElementById('logoutBtn').addEventListener('click',logout);

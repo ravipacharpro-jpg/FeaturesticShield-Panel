@@ -25,6 +25,9 @@ let _ready = null;
 async function initDb() {
   if (_ready) return _ready;
   _ready = (async () => {
+    // Fast path: skip ~10 DDL round-trips on every cold start.
+    const probe = await sql`SELECT to_regclass('public.shield_loaders') AS tbl`;
+    if (probe[0]?.tbl) return;
     await sql`CREATE TABLE IF NOT EXISTS shield_admins (
       id SERIAL PRIMARY KEY,
       username VARCHAR(64) UNIQUE NOT NULL,
