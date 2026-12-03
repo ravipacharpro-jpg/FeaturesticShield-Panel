@@ -327,8 +327,15 @@ app.get('/api/so/:slug', async (req, res) => {
   const target = req.query.slot === '2' ? l?.so_url2 : l?.so_url;
   if (!target || !/^https:\/\//i.test(target)) return res.status(404).json({ error: 'module not found' });
   try {
-    const upstream = await fetch(target, { signal: AbortSignal.timeout(15000) });
+    const upstream = await fetch(target, {
+      cache: 'no-store',
+      headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
+      signal: AbortSignal.timeout(15000)
+    });
     if (!upstream.ok) return res.status(502).json({ error: 'upstream error' });
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${l.slug}.so"`);
     res.send(Buffer.from(await upstream.arrayBuffer()));
