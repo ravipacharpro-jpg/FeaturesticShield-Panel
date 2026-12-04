@@ -6,6 +6,7 @@ const fs = require('fs');
 const bcrypt = require('bcryptjs');
 const { sql, initDb } = require('./src/db');
 
+const { Readable } = require('stream');
 const app = express();
 function requireEnv(name) {
   const v = process.env[name];
@@ -167,12 +168,14 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
     VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${String(b.sdkKey || '').slice(0,128)}, ${String(b.connectSecret || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, ${ownerTg}, NOW())
     ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=EXCLUDED.sdk_key, connect_secret=EXCLUDED.connect_secret, so_url=EXCLUDED.so_url, so_url2=EXCLUDED.so_url2, sock_url=EXCLUDED.sock_url, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, owner_telegram_id=EXCLUDED.owner_telegram_id, updated_at=NOW()
   `;
+  invalidateLoaderCache();
   await audit(req.admin.username, 'LOADER_SAVED', slug, req);
   res.json({ ok: true });
 });
 
 app.delete('/api/loaders/:slug', requireAuth, async (req, res) => {
   await sql`DELETE FROM shield_loaders WHERE slug = ${req.params.slug}`;
+  invalidateLoaderCache();
   await audit(req.admin.username, 'LOADER_DELETED', req.params.slug, req);
   res.json({ ok: true });
 });
@@ -198,6 +201,18 @@ app.get('/api/debug-ticket/:deviceId', requireAuth, (req, res) => {
   res.json({ ticket: ticket({ d: req.params.deviceId, s: loaderSlug, k: 'debug' }, 15 * 60 * 1000, SESSION_SECRET) });
 });
 
+const _loaderCache = new Map();
+function invalidateLoaderCache() { _loaderCache.clear(); }
+async function getLoaderCached(slug, pkg) {
+  const key = `${slug || ''}|${pkg || ''}`;
+  const hit = _loaderCache.get(key);
+  if (hit && Date.now() - hit.ts < 30000) return hit.row;
+  const rows = await sql`SELECT * FROM shield_loaders WHERE (${slug} <> '' AND slug = ${slug}) OR (${pkg} <> '' AND package_name = ${pkg}) LIMIT 1`;
+  const row = rows[0] || null;
+  if (row) _loaderCache.set(key, { ts: Date.now(), row });
+  return row;
+}
+
 // Public SDK config. Debug bypass requires BOTH a whitelisted device and a
 // signed, short-lived ticket issued by an admin — not a self-asserted ID.
 app.get('/api/config', async (req, res) => {
@@ -210,8 +225,7 @@ app.get('/api/config', async (req, res) => {
     const slug = String(req.query.slug || '').trim();
     const pkg = String(req.query.pkg || '').trim();
     const deviceId = String(req.query.device_id || '').trim();
-    const rows = await sql`SELECT * FROM shield_loaders WHERE (${slug} <> '' AND slug = ${slug}) OR (${pkg} <> '' AND package_name = ${pkg}) LIMIT 1`;
-    const l = rows[0];
+    const l = await getLoaderCached(slug, pkg);
     if (!l) return res.status(404).json({ error: 'unknown loader' });
     const whitelisted = deviceId
       ? (await sql`SELECT 1 FROM shield_debug_devices WHERE device_id = ${deviceId} AND (loader_slug = ${l.slug} OR loader_slug = '') LIMIT 1`).length > 0
@@ -223,13 +237,22 @@ app.get('/api/config', async (req, res) => {
       : null;
     if (ban) return res.json({ slug: l.slug, blocked: true, reason: ban.reason });
     const origin = `https://${req.get('host')}`;
+    const soTicket = encodeURIComponent(ticket({ s: l.slug, k: 'so' }, 5 * 60 * 1000, SESSION_SECRET));
+    const slugEnc = encodeURIComponent(l.slug);
+    const wrapUrl = (raw, extra = '') => {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      if (/^https:\/\/(github\.com|raw\.githubusercontent\.com)\//i.test(s)) return s;
+      return `${origin}/api/so/${slugEnc}?${extra ? extra + '&' : ''}ticket=${soTicket}`;
+    };
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     const payloadObj = {
       slug: l.slug, packageName: l.package_name, loginPanelUrl: l.login_panel_url,
       sdkKey: l.sdk_key, connectSecret: l.connect_secret || '',
-      soUrl: /^https:\/\/(github\.com|raw\.githubusercontent\.com)\//i.test(String(l.so_url || '')) ? l.so_url : (l.so_url ? `${origin}/api/so/${encodeURIComponent(l.slug)}` : ''),
-      soUrl2: /^https:\/\/(github\.com|raw\.githubusercontent\.com)\//i.test(String(l.so_url2 || '')) ? l.so_url2 : (l.so_url2 ? `${origin}/api/so/${encodeURIComponent(l.slug)}?slot=2` : ''),
-      sockUrl: l.sock_url, updateUrl: l.update_url, updateVersion: l.update_version,
+      soUrl: wrapUrl(l.so_url),
+      soUrl2: wrapUrl(l.so_url2, 'slot=2'),
+      sockUrl: /^b2:\/\//i.test(String(l.sock_url || '')) ? `${origin}/api/so/${slugEnc}?slot=sock&ticket=${soTicket}` : l.sock_url,
+      updateUrl: l.update_url, updateVersion: l.update_version,
       announcement: l.announcement, blockOnTamper: isDebug ? false : l.block_on_tamper,
       enableWatchdog: isDebug ? false : l.enable_watchdog, debugUnlocked: Boolean(isDebug)
     };
@@ -406,8 +429,8 @@ async function storeLog(entry) {
     `;
     await pruneOldLogs();
   } catch (_) {}
-  if (process.env.B2_LOGS_ENABLED !== 'false') {
-    await archiveLogToB2(full);
+  if (process.env.B2_LOGS_ENABLED !== 'false' && ['cracking', 'so crash', 'sdk crash', 'loader crash'].includes(full.tag)) {
+    archiveLogToB2(full).catch(() => {});
   }
 }
 app.post('/api/logs', rateLimit('logs', 120, 60 * 1000), async (req, res) => {
@@ -685,6 +708,7 @@ async function applySlotValue(slug, slot, value) {
   } else if (slot === 'sock') {
     await sql`UPDATE shield_loaders SET sock_url = ${value}, updated_at = NOW() WHERE slug = ${slug}`;
   }
+  invalidateLoaderCache();
 }
 
 app.post('/api/telegram-webhook', async (req, res) => {

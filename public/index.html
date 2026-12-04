@@ -206,7 +206,7 @@
 
       <section data-pane="loaders" class="card">
         <h2>Configured Loaders</h2><div class="sub">Downloads served only via signed tickets</div>
-        <div class="tw"><table><thead><tr><th>Loader</th><th>Package</th><th>SDK Key</th><th>Shield</th><th>Actions</th></tr></thead><tbody id="loadersBody"></tbody></table></div>
+        <div class="tw"><table><thead><tr><th>Loader</th><th>Package</th><th>SDK Key</th><th>Owner TG</th><th>Shield</th><th>Actions</th></tr></thead><tbody id="loadersBody"></tbody></table></div>
       </section>
 
       <section data-pane="devices" class="card">
@@ -220,14 +220,17 @@
           <div><h2>Live Telemetry Logs</h2><div class="sub">Loader start → end, SDK &amp; native events • archived to B2</div></div>
           <div class="row" style="margin:0">
             <input id="logLoaderFilter" class="input" style="width:auto;max-width:120px;padding:7px 10px;font-size:12px" placeholder="loader slug" />
+            <input id="logSearchFilter" class="input" style="width:auto;max-width:150px;padding:7px 10px;font-size:12px" placeholder="search keyword" />
             <select id="logTagFilter" class="select" style="width:auto;padding:7px 10px;font-size:12px">
               <option value="">All Tags</option>
+              <option value="cracking">Cracking / Tamper</option>
               <option value="so crash">.so Crash</option>
               <option value="sdk crash">SDK Crash</option>
               <option value="loader crash">Loader Crash</option>
               <option value="info">Info</option>
             </select>
             <button class="btn sec sm" id="refreshLogs">Refresh</button>
+            <button class="btn dgr sm" id="clearLogsBtn">Clear Logs</button>
           </div>
         </div>
         <div class="log" id="logsBody"></div>
@@ -282,10 +285,11 @@ function renderLoaders(){
   document.getElementById('loadersBody').innerHTML=loaders.map(l=>`
     <tr><td><strong>${esc(l.slug)}</strong><div style="color:var(--muted);font-size:11px">${esc(l.name)}</div></td>
     <td>${esc(l.package_name)}</td><td class="mono">${esc(l.sdk_key||'-')}</td>
+    <td class="mono">${esc(l.owner_telegram_id||'-')}</td>
     <td><span class="pill ${l.block_on_tamper?'':'off'}">${l.block_on_tamper?'ENFORCED':'OFF'}</span></td>
     <td><div class="row"><button class="btn sec sm" data-edit="${esc(l.slug)}">Edit</button>
     <button class="btn sec sm" data-ticket="${esc(l.slug)}">SO Link</button>
-    <button class="btn dgr sm" data-del="${esc(l.slug)}">Delete</button></div></td></tr>`).join('')||'<tr><td colspan="5" style="color:var(--muted)">No loaders configured.</td></tr>';
+    <button class="btn dgr sm" data-del="${esc(l.slug)}">Delete</button></div></td></tr>`).join('')||'<tr><td colspan="6" style="color:var(--muted)">No loaders configured.</td></tr>';
 }
 function editLoader(slug){
   const l=loaders.find(x=>x.slug===slug);if(!l)return;
@@ -340,7 +344,8 @@ function downloadLog(id){
 async function loadLogs(){
   const tag=(document.getElementById('logTagFilter')?.value||'').trim();
   const loaderSlug=(document.getElementById('logLoaderFilter')?.value||'').trim().toLowerCase();
-  const qs=[tag?'tag='+encodeURIComponent(tag):'',loaderSlug?'loaderSlug='+encodeURIComponent(loaderSlug):''].filter(Boolean).join('&');
+  const q=(document.getElementById('logSearchFilter')?.value||'').trim();
+  const qs=[tag?'tag='+encodeURIComponent(tag):'',loaderSlug?'loaderSlug='+encodeURIComponent(loaderSlug):'',q?'q='+encodeURIComponent(q):''].filter(Boolean).join('&');
   try{
     const d=await api('/api/logs'+(qs?'?'+qs:''));
     _logsCache=d.logs||[];
@@ -375,8 +380,10 @@ document.getElementById('logoutBtn').addEventListener('click',logout);
 document.getElementById('menuBtn').addEventListener('click',()=>document.getElementById('sidebar').classList.toggle('open'));
 document.getElementById('saveLoader').addEventListener('click',saveLoader);
 document.getElementById('refreshLogs').addEventListener('click',loadLogs);
+document.getElementById('clearLogsBtn').addEventListener('click',async()=>{if(confirm('Clear all logs?')){await api('/api/logs',{method:'DELETE'});toast('Logs cleared');await loadLogs()}});
 document.getElementById('logTagFilter').addEventListener('change',loadLogs);
 document.getElementById('logLoaderFilter').addEventListener('input',loadLogs);
+document.getElementById('logSearchFilter').addEventListener('input',loadLogs);
 document.getElementById('goLogsBtn').addEventListener('click',()=>applyTab('logs'));
 document.getElementById('addDev').addEventListener('click',async()=>{
   const id=document.getElementById('devId').value.trim();if(!id)return;
