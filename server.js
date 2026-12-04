@@ -154,12 +154,16 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
     if (/^[a-z0-9.-]+(:\d+)?(\/|$)/i.test(s)) return 'https://' + s;
     return null;
   };
+  const existing = (await sql`SELECT so_url, so_url2, sock_url FROM shield_loaders WHERE slug = ${slug} LIMIT 1`)[0] || {};
   const loginUrl = normUrl(b.loginPanelUrl);
-  const soUrl = normUrl(b.soUrl);
-  const soUrl2 = normUrl(b.soUrl2);
-  const sockUrl = normUrl(b.sockUrl, true);
+  const soUrl = b.soUrl !== undefined ? normUrl(b.soUrl) : (existing.so_url || '');
+  const soUrl2 = b.soUrl2 !== undefined ? normUrl(b.soUrl2) : (existing.so_url2 || '');
+  const sockUrl = b.sockUrl !== undefined ? normUrl(b.sockUrl, true) : (existing.sock_url || '');
   if ([loginUrl, soUrl, soUrl2, sockUrl].some(v => v === null)) {
     return res.status(400).json({ error: 'Invalid URL. Use http(s)://, ws(s):// for sock, b2://, or a plain domain.' });
+  }
+  if ([soUrl, soUrl2].some(u => /^https:\/\/(github\.com|raw\.githubusercontent\.com)\//i.test(String(u || '')))) {
+    return res.status(400).json({ error: 'GitHub .so links are disabled. Upload .so via @FeaturesticInjectorbot (Private B2).' });
   }
   const ownerTg = String(b.ownerTelegramId || '').replace(/[^0-9,]/g, '').replace(/^,+|,+$/g, '').slice(0, 256);
   b.loginPanelUrl = loginUrl; b.soUrl = soUrl; b.soUrl2 = soUrl2; b.sockUrl = sockUrl;
@@ -242,7 +246,6 @@ app.get('/api/config', async (req, res) => {
     const wrapUrl = (raw, extra = '') => {
       const s = String(raw || '').trim();
       if (!s) return '';
-      if (/^https:\/\/(github\.com|raw\.githubusercontent\.com)\//i.test(s)) return s;
       return `${origin}/api/so/${slugEnc}?${extra ? extra + '&' : ''}ticket=${soTicket}`;
     };
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
