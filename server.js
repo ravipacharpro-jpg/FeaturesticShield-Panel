@@ -305,7 +305,17 @@ async function uploadBufferToB2(fileName, buffer, contentType = 'application/oct
   if (!upRes.ok) throw new Error('B2 upload failed: ' + upRes.status);
   const uploaded = await upRes.json();
   // Auto-delete older versions of the same file path so B2 stays clean.
+  await deleteB2Path(fileName, uploaded.fileId);
+  return uploaded;
+}
+
+async function deleteB2Path(fileName, keepFileId = null) {
+  const bucketId = process.env.B2_BUCKET_ID;
+  if (!bucketId || !fileName) return 0;
+  let removed = 0;
   try {
+    const auth = await ensureB2Auth();
+    if (!auth) return 0;
     const listRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_list_file_versions`, {
       method: 'POST',
       headers: { Authorization: auth.token, 'Content-Type': 'application/json' },
@@ -315,18 +325,19 @@ async function uploadBufferToB2(fileName, buffer, contentType = 'application/oct
     if (listRes.ok) {
       const listData = await listRes.json();
       for (const f of (listData.files || [])) {
-        if (f.fileName === fileName && f.fileId !== uploaded.fileId) {
-          await fetch(`${auth.apiUrl}/b2api/v2/b2_delete_file_version`, {
+        if (f.fileName === fileName && (!keepFileId || f.fileId !== keepFileId)) {
+          const dr = await fetch(`${auth.apiUrl}/b2api/v2/b2_delete_file_version`, {
             method: 'POST',
             headers: { Authorization: auth.token, 'Content-Type': 'application/json' },
             body: JSON.stringify({ fileName: f.fileName, fileId: f.fileId }),
             signal: AbortSignal.timeout(6000)
-          }).catch(() => {});
+          }).catch(() => null);
+          if (dr && dr.ok) removed++;
         }
       }
     }
   } catch (_) {}
-  return uploaded;
+  return removed;
 }
 
 async function archiveLogToB2(entry) {
@@ -615,6 +626,14 @@ function buildSlotsKeyboard(slug) {
       [{ text: '1. First .so (Primary)', callback_data: `slot:${slug}:1` }],
       [{ text: '2. Second .so (Offset)', callback_data: `slot:${slug}:2` }],
       [{ text: '3. Socket', callback_data: `slot:${slug}:sock` }],
+      [
+        { text: 'Clear First .so', callback_data: `clr:${slug}:1` },
+        { text: 'Clear Second .so', callback_data: `clr:${slug}:2` }
+      ],
+      [
+        { text: 'Clear Socket', callback_data: `clr:${slug}:sock` },
+        { text: 'Clear ALL (1+2+Socket)', callback_data: `clr:${slug}:all` }
+      ],
       [{ text: 'Back to Loaders', callback_data: 'apps' }]
     ]
   };
@@ -677,6 +696,31 @@ app.post('/api/telegram-webhook', async (req, res) => {
           chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
           text: `Loader: <b>${title}</b>\n\nKaunsa slot update karna hai?`,
           reply_markup: buildSlotsKeyboard(slug)
+        });
+        return res.json({ ok: true });
+      }
+
+      if (data.startsWith('clr:')) {
+        const parts = data.split(':');
+        const slug = parts[1];
+        const what = parts[2];
+        const targets = slug === '__ALL__' ? loaders : loaders.filter(l => l.slug === slug);
+        if (!targets.length || !['1', '2', 'sock', 'all'].includes(what)) {
+          await tgCall('sendMessage', { chat_id: chatId, text: 'Access denied or invalid clear request.' });
+          return res.json({ ok: true });
+        }
+        const slotsToClear = what === 'all' ? ['1', '2', 'sock'] : [what];
+        for (const l of targets) {
+          for (const s of slotsToClear) {
+            await deleteB2Path(`so/${l.slug}/${SLOT_META[s].file}`);
+            await applySlotValue(l.slug, s, '');
+          }
+          await audit(`tg:${tgId}`, 'BOT_SLOT_CLEARED', `${l.slug}:${what}`, req);
+        }
+        const label = what === 'all' ? 'ALL (First .so + Second .so + Socket)' : SLOT_META[what].label;
+        await tgCall('sendMessage', {
+          chat_id: chatId, parse_mode: 'HTML',
+          text: `Cleared <b>${label}</b> for <b>${targets.length}</b> loader(s). B2 se file aur panel se link dono hata diye gaye hain.`
         });
         return res.json({ ok: true });
       }
