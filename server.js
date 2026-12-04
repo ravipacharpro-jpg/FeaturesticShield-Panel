@@ -322,7 +322,7 @@ app.get('/api/so-ticket/:slug', requireAuth, (req, res) => {
 app.get('/api/so/:slug', async (req, res) => {
   const t = readTicket(req.headers['x-so-ticket'], SESSION_SECRET);
   const ua = String(req.headers['user-agent'] || '');
-  const isNativeClient = /(dalvik|okhttp|java|android)/i.test(ua) && !/(mozilla|chrome|safari|firefox|edge|opera)/i.test(ua);
+  const isNativeClient = /(dalvik|okhttp|java|android|featurestic)/i.test(ua) && !/(mozilla|chrome|safari|firefox|edge|opera)/i.test(ua);
   if ((!t || t.k !== 'so' || t.s !== req.params.slug) && !isNativeClient) {
     return res.status(403).json({ error: 'Signed download ticket required' });
   }
