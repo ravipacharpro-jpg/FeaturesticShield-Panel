@@ -223,17 +223,25 @@ app.get('/api/config', async (req, res) => {
     if (ban) return res.json({ slug: l.slug, blocked: true, reason: ban.reason });
     const origin = `https://${req.get('host')}`;
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.json({
+    const payloadObj = {
       slug: l.slug, packageName: l.package_name, loginPanelUrl: l.login_panel_url,
       sdkKey: l.sdk_key, connectSecret: l.connect_secret || '',
-      // GitHub-hosted payloads stream directly from the configured release link
-      // so a same-name replacement is picked up without a ticket/proxy cache.
       soUrl: /^https:\/\/(github\.com|raw\.githubusercontent\.com)\//i.test(String(l.so_url || '')) ? l.so_url : (l.so_url ? `${origin}/api/so/${encodeURIComponent(l.slug)}` : ''),
       soUrl2: /^https:\/\/(github\.com|raw\.githubusercontent\.com)\//i.test(String(l.so_url2 || '')) ? l.so_url2 : (l.so_url2 ? `${origin}/api/so/${encodeURIComponent(l.slug)}?slot=2` : ''),
       sockUrl: l.sock_url, updateUrl: l.update_url, updateVersion: l.update_version,
       announcement: l.announcement, blockOnTamper: isDebug ? false : l.block_on_tamper,
       enableWatchdog: isDebug ? false : l.enable_watchdog, debugUnlocked: Boolean(isDebug)
-    });
+    };
+    if (String(req.query.enc || '') === '1') {
+      const nonce = String(req.headers['x-shield-nonce'] || '').trim() || 'default';
+      const key = crypto.createHash('sha256').update(`${nonce}:${l.slug}:FeaturesticShield-AES-2026`).digest();
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+      const enc = Buffer.concat([cipher.update(JSON.stringify(payloadObj), 'utf8'), cipher.final()]);
+      const tag = cipher.getAuthTag();
+      return res.json({ enc: Buffer.concat([iv, enc, tag]).toString('base64') });
+    }
+    res.json(payloadObj);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
