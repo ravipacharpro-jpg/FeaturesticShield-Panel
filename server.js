@@ -760,8 +760,29 @@ app.post('/api/telegram-webhook', async (req, res) => {
     const chatId = msg.chat.id;
     const text = String(msg.text || '').trim();
     const loaders = await getLoadersForTg(tgId);
+    const persistentMenu = {
+      keyboard: [[{ text: 'My Loaders' }, { text: 'Copy Telegram ID' }]],
+      resize_keyboard: true,
+      is_persistent: true
+    };
 
-    if (text === '/start' || text === '/myapps' || text === '/id') {
+    if (text === 'Copy Telegram ID' || text === '/id') {
+      await tgCall('sendMessage', {
+        chat_id: chatId, parse_mode: 'HTML',
+        text: `Your Telegram ID: <code>${tgId}</code>`,
+        reply_markup: { inline_keyboard: [[{ text: 'Copy Telegram ID', copy_text: { text: tgId } }]] }
+      });
+      return res.json({ ok: true });
+    }
+
+    if (text === '/start' || text === '/myapps' || text === 'My Loaders') {
+      if (text === '/start') {
+        await tgCall('sendMessage', {
+          chat_id: chatId, parse_mode: 'HTML',
+          text: `<b>Featurestic Injector Bot</b> ready.`,
+          reply_markup: persistentMenu
+        });
+      }
       if (!loaders.length) {
         await tgCall('sendMessage', {
           chat_id: chatId, parse_mode: 'HTML',
