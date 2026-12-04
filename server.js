@@ -256,23 +256,36 @@ function classifyTag(entry) {
   return 'info';
 }
 let _b2Auth = null, _b2Upload = null;
+async function ensureB2Auth() {
+  const keyId = process.env.B2_KEY_ID, appKey = process.env.B2_APP_KEY;
+  if (!keyId || !appKey) return null;
+  if (!_b2Auth || Date.now() - _b2Auth.ts > 6 * 3600 * 1000) {
+    const r = await fetch('https://api.backblazeb2.com/b2api/v2/b2_authorize_account', {
+      headers: { Authorization: 'Basic ' + Buffer.from(`${keyId}:${appKey}`).toString('base64') },
+      signal: AbortSignal.timeout(6000)
+    });
+    if (!r.ok) return null;
+    const a = await r.json();
+    _b2Auth = {
+      ts: Date.now(),
+      apiUrl: a.apiUrl,
+      downloadUrl: a.downloadUrl,
+      token: a.authorizationToken,
+      bucketName: process.env.B2_BUCKET_NAME || a.allowed?.bucketName || 'FeaturesticBox'
+    };
+  }
+  return _b2Auth;
+}
 async function archiveLogToB2(entry) {
-  const keyId = process.env.B2_KEY_ID, appKey = process.env.B2_APP_KEY, bucketId = process.env.B2_BUCKET_ID;
-  if (!keyId || !appKey || !bucketId) return;
+  const bucketId = process.env.B2_BUCKET_ID;
+  if (!bucketId) return;
   try {
-    if (!_b2Auth || Date.now() - _b2Auth.ts > 6 * 3600 * 1000) {
-      const r = await fetch('https://api.backblazeb2.com/b2api/v2/b2_authorize_account', {
-        headers: { Authorization: 'Basic ' + Buffer.from(`${keyId}:${appKey}`).toString('base64') },
-        signal: AbortSignal.timeout(6000)
-      });
-      if (!r.ok) return;
-      const a = await r.json();
-      _b2Auth = { ts: Date.now(), apiUrl: a.apiUrl, token: a.authorizationToken };
-    }
+    const auth = await ensureB2Auth();
+    if (!auth) return;
     if (!_b2Upload || Date.now() - _b2Upload.ts > 20 * 60 * 1000) {
-      const r = await fetch(`${_b2Auth.apiUrl}/b2api/v2/b2_get_upload_url`, {
+      const r = await fetch(`${auth.apiUrl}/b2api/v2/b2_get_upload_url`, {
         method: 'POST',
-        headers: { Authorization: _b2Auth.token, 'Content-Type': 'application/json' },
+        headers: { Authorization: auth.token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ bucketId }), signal: AbortSignal.timeout(6000)
       });
       if (!r.ok) { _b2Auth = null; return; }
@@ -366,13 +379,27 @@ app.get('/api/so/:slug', async (req, res) => {
   const rows = await sql`SELECT * FROM shield_loaders WHERE slug = ${req.params.slug} LIMIT 1`;
   const l = rows[0];
   const target = req.query.slot === '2' ? l?.so_url2 : l?.so_url;
-  if (!target || !/^https:\/\//i.test(target)) return res.status(404).json({ error: 'module not found' });
+  if (!target) return res.status(404).json({ error: 'module not found' });
   try {
-    const upstream = await fetch(target, {
-      cache: 'no-store',
-      headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
-      signal: AbortSignal.timeout(15000)
-    });
+    let upstream;
+    if (/^b2:\/\//i.test(target)) {
+      const auth = await ensureB2Auth();
+      if (!auth || !auth.downloadUrl) return res.status(502).json({ error: 'b2 auth failed' });
+      const b2Path = target.replace(/^b2:\/\//i, '').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+      upstream = await fetch(`${auth.downloadUrl}/file/${encodeURIComponent(auth.bucketName)}/${b2Path}`, {
+        cache: 'no-store',
+        headers: { Authorization: auth.token },
+        signal: AbortSignal.timeout(20000)
+      });
+    } else if (/^https:\/\//i.test(target)) {
+      upstream = await fetch(target, {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
+        signal: AbortSignal.timeout(15000)
+      });
+    } else {
+      return res.status(404).json({ error: 'module not found' });
+    }
     if (!upstream.ok) return res.status(502).json({ error: 'upstream error' });
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.setHeader('Pragma', 'no-cache');
