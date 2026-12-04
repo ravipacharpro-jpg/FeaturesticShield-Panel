@@ -567,7 +567,7 @@ const MAX_BOT_UPLOAD_BYTES = 50 * 1024 * 1024;
 const SLOT_META = {
   '1': { label: 'First .so (Primary)', col: 'so_url', file: 'main.so' },
   '2': { label: 'Second .so (Offset)', col: 'so_url2', file: 'offset.so' },
-  'sock': { label: 'Sock (Socket)', col: 'sock_url', file: 'sock.bin' }
+  'sock': { label: 'Socket', col: 'sock_url', file: 'sock.bin' }
 };
 
 async function tgCall(method, body) {
@@ -595,13 +595,16 @@ async function getLoadersForTg(tgId) {
   `;
 }
 
-function buildLoadersKeyboard(loaders) {
+function buildLoadersKeyboard(loaders, tgId) {
   const rows = loaders.map(l => [{
     text: `${l.name || l.slug} (${l.package_name})`,
     callback_data: `pick:${l.slug}`
   }]);
   if (loaders.length > 1) {
     rows.unshift([{ text: `ALL Loaders (${loaders.length})`, callback_data: 'pick:__ALL__' }]);
+  }
+  if (tgId) {
+    rows.push([{ text: 'Copy Telegram ID', copy_text: { text: String(tgId) } }]);
   }
   return { inline_keyboard: rows };
 }
@@ -611,7 +614,7 @@ function buildSlotsKeyboard(slug) {
     inline_keyboard: [
       [{ text: '1. First .so (Primary)', callback_data: `slot:${slug}:1` }],
       [{ text: '2. Second .so (Offset)', callback_data: `slot:${slug}:2` }],
-      [{ text: '3. Sock (Socket)', callback_data: `slot:${slug}:sock` }],
+      [{ text: '3. Socket', callback_data: `slot:${slug}:sock` }],
       [{ text: 'Back to Loaders', callback_data: 'apps' }]
     ]
   };
@@ -650,14 +653,15 @@ app.post('/api/telegram-webhook', async (req, res) => {
         if (!loaders.length) {
           await tgCall('editMessageText', {
             chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
-            text: `Your Telegram ID: <code>${tgId}</code>\n\nAbhi koi loader is ID se link nahi hai. Admin ko apni yeh ID bhejein.`
+            text: `Welcome to <b>Featurestic Injector Bot</b>\n\nYour Telegram ID: <code>${tgId}</code>\n\nAbhi is ID se koi loader link nahi hai. Neeche button se ID copy karke Admin ko bhejein.`,
+            reply_markup: { inline_keyboard: [[{ text: 'Copy Telegram ID', copy_text: { text: tgId } }]] }
           });
           return res.json({ ok: true });
         }
         await tgCall('editMessageText', {
           chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
-          text: `Your Telegram ID: <code>${tgId}</code>\n\nApna loader chunein:`,
-          reply_markup: buildLoadersKeyboard(loaders)
+          text: `Welcome to <b>Featurestic Injector Bot</b>\nYour Telegram ID: <code>${tgId}</code>\n\nApna loader chunein:`,
+          reply_markup: buildLoadersKeyboard(loaders, tgId)
         });
         return res.json({ ok: true });
       }
@@ -717,14 +721,15 @@ app.post('/api/telegram-webhook', async (req, res) => {
       if (!loaders.length) {
         await tgCall('sendMessage', {
           chat_id: chatId, parse_mode: 'HTML',
-          text: `Welcome to <b>Featurestic Shield Bot</b>\n\nYour Telegram ID: <code>${tgId}</code>\n\n` +
-                `Abhi is ID se koi loader link nahi hai. Admin ko apni yeh Telegram ID bhejein taki woh aapke loaders link kar sakein.`
+          text: `Welcome to <b>Featurestic Injector Bot</b>\n\nYour Telegram ID: <code>${tgId}</code>\n\n` +
+                `Abhi is ID se koi loader link nahi hai. Neeche button par tap karke apni ID copy karein aur Admin ko bhejein:`,
+          reply_markup: { inline_keyboard: [[{ text: 'Copy Telegram ID', copy_text: { text: tgId } }]] }
         });
       } else {
         await tgCall('sendMessage', {
           chat_id: chatId, parse_mode: 'HTML',
-          text: `Welcome to <b>Featurestic Shield Bot</b>\nYour Telegram ID: <code>${tgId}</code>\n\nApna loader chunein:`,
-          reply_markup: buildLoadersKeyboard(loaders)
+          text: `Welcome to <b>Featurestic Injector Bot</b>\nYour Telegram ID: <code>${tgId}</code>\n\nApna loader chunein:`,
+          reply_markup: buildLoadersKeyboard(loaders, tgId)
         });
       }
       return res.json({ ok: true });
