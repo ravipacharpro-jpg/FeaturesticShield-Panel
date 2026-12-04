@@ -313,7 +313,9 @@ async function storeLog(entry) {
   };
   _logBuffer.unshift(full);
   if (_logBuffer.length > 200) _logBuffer.length = 200;
-  await archiveLogToB2(full);
+  if (process.env.B2_LOGS_ENABLED === 'true') {
+    await archiveLogToB2(full);
+  }
 }
 app.post('/api/logs', rateLimit('logs', 120, 60 * 1000), async (req, res) => {
   try {
