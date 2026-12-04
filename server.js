@@ -220,10 +220,10 @@ app.get('/api/config', async (req, res) => {
     res.json({
       slug: l.slug, packageName: l.package_name, loginPanelUrl: l.login_panel_url,
       sdkKey: l.sdk_key,
-      // Liger streams its payload directly from the configured GitHub link so
-      // a same-name replacement is picked up without a ticket/proxy cache.
-      soUrl: l.slug === 'liger-loader' ? l.so_url : (l.so_url ? `${origin}/api/so/${encodeURIComponent(l.slug)}` : ''),
-      soUrl2: l.slug === 'liger-loader' ? l.so_url2 : (l.so_url2 ? `${origin}/api/so/${encodeURIComponent(l.slug)}?slot=2` : ''),
+      // Liger/RDX stream their payload directly from the configured GitHub link
+      // so a same-name replacement is picked up without a ticket/proxy cache.
+      soUrl: (l.slug === 'liger-loader' || l.slug === 'rdx-loader') ? l.so_url : (l.so_url ? `${origin}/api/so/${encodeURIComponent(l.slug)}` : ''),
+      soUrl2: (l.slug === 'liger-loader' || l.slug === 'rdx-loader') ? l.so_url2 : (l.so_url2 ? `${origin}/api/so/${encodeURIComponent(l.slug)}?slot=2` : ''),
       sockUrl: l.sock_url, updateUrl: l.update_url, updateVersion: l.update_version,
       announcement: l.announcement, blockOnTamper: isDebug ? false : l.block_on_tamper,
       enableWatchdog: isDebug ? false : l.enable_watchdog, debugUnlocked: Boolean(isDebug)
