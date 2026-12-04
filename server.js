@@ -377,7 +377,7 @@ app.post('/api/internal/device-ban', rateLimit('internal', 300, 60 * 1000),
 
 // RDX .so delivery — now served from the Shield panel only.
 // Auth: Key-Panel signed stream ticket (shared RDX_CROSS_PANEL_SECRET).
-app.all('/api/v2/stream/rdx-vault', (req, res) => {
+app.all('/api/v2/stream/rdx-vault', async (req, res) => {
   try {
     const raw = String(req.query.ticket || req.headers['x-stream-ticket'] || '').trim();
     const serial = String(req.query.serial || '').trim();
@@ -389,15 +389,41 @@ app.all('/api/v2/stream/rdx-vault', (req, res) => {
     catch (_) { return res.status(403).json({ error: 'Invalid ticket payload' }); }
     if (!data.k || !data.exp || Date.now() > Number(data.exp)) return res.status(403).json({ error: 'Ticket expired' });
     if (serial && data.s && data.s !== serial) return res.status(403).json({ error: 'Device mismatch' });
+
+    const headers = {
+      'Content-Type': 'application/octet-stream',
+      'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+      'Pragma': 'no-cache'
+    };
+    let slug = String(req.query.slug || req.query.plugin || 'rdx').trim().toLowerCase();
+    if (slug === 'rdx' || slug.startsWith('rdx')) slug = 'rdx';
+
+    // Panel-configured .so URL wins. Fetched fresh on every request so a
+    // same-name replacement is picked up immediately (no CDN cache).
+    let targetUrl = '';
+    try {
+      await ensureDb();
+      const rows = await sql`SELECT so_url FROM shield_loaders WHERE LOWER(slug) = ${slug} LIMIT 1`;
+      targetUrl = String(rows[0]?.so_url || '').trim();
+    } catch (_) {}
+
+    if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
+      try {
+        const fresh = new URL(targetUrl);
+        fresh.searchParams.set('_fkc', String(Date.now()));
+        const up = await fetch(fresh.toString(), { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+        if (!up.ok) return res.status(502).json({ error: 'Upstream .so error: ' + up.status });
+        const buf = Buffer.from(await up.arrayBuffer());
+        res.writeHead(200, { ...headers, 'Content-Length': buf.length });
+        return res.end(buf);
+      } catch (e) { return res.status(502).json({ error: 'Upstream .so fetch failed' }); }
+    }
+
+    // Fallback: bundled payload.
     const file = path.join(__dirname, 'plugins', 'libRDXLOADER01.so');
     if (!fs.existsSync(file)) return res.status(404).json({ error: 'RDX payload not found' });
     const stat = fs.statSync(file);
-    res.writeHead(200, {
-      'Content-Type': 'application/octet-stream',
-      'Content-Length': stat.size,
-      'Cache-Control': 'no-store, no-cache, must-revalidate, private',
-      'Pragma': 'no-cache'
-    });
+    res.writeHead(200, { ...headers, 'Content-Length': stat.size });
     return fs.createReadStream(file).pipe(res);
   } catch (e) { return res.status(500).json({ error: 'Stream error' }); }
 });
