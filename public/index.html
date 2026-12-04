@@ -210,7 +210,7 @@
 
       <section data-pane="devices" class="card">
         <h2>Debug Device Whitelist</h2><div class="sub">Whitelist + signed ticket required to unlock a device</div>
-        <div class="row" style="margin-bottom:12px"><input id="devId" type="text" placeholder="Device ID" style="flex:1;min-width:200px" /><button class="btn" id="addDev">Unlock Device</button></div>
+        <div class="row" style="margin-bottom:12px"><input id="devLoader" type="text" placeholder="loader slug (rdx)" value="rdx" style="max-width:140px" /><input id="devId" type="text" placeholder="Device ID" style="flex:1;min-width:200px" /><button class="btn" id="addDev">Unlock Device</button></div>
         <div id="devicesBody"></div>
       </section>
 
@@ -218,6 +218,7 @@
         <div class="row" style="justify-content:space-between">
           <div><h2>Live Telemetry Logs</h2><div class="sub">Loader start → end, SDK &amp; native events • archived to B2</div></div>
           <div class="row" style="margin:0">
+            <input id="logLoaderFilter" class="input" style="width:auto;max-width:120px;padding:7px 10px;font-size:12px" placeholder="loader slug" />
             <select id="logTagFilter" class="select" style="width:auto;padding:7px 10px;font-size:12px">
               <option value="">All Tags</option>
               <option value="so crash">.so Crash</option>
@@ -302,7 +303,7 @@ async function soTicket(slug){
   catch(e){toast(e.message)}
 }
 function renderDevices(list){
-  document.getElementById('devicesBody').innerHTML=list.length?list.map(d=>`<div class="row" style="justify-content:space-between;padding:9px 0;border-top:1px solid var(--border)"><span class="mono">${esc(d.device_id)}</span><button class="btn dgr sm" data-ddev="${esc(d.device_id)}">Remove</button></div>`).join(''):'<div style="color:var(--muted);font-size:13px">No debug devices.</div>';
+  document.getElementById('devicesBody').innerHTML=list.length?list.map(d=>`<div class="row" style="justify-content:space-between;padding:9px 0;border-top:1px solid var(--border)"><span><span class="tag-badge tag-sdk" style="margin-right:8px">${esc(d.loader_slug||'rdx')}</span><span class="mono">${esc(d.device_id)}</span></span><button class="btn dgr sm" data-ddev="${esc(d.loader_slug||'rdx')}|${esc(d.device_id)}">Remove</button></div>`).join(''):'<div style="color:var(--muted);font-size:13px">No debug devices.</div>';
 }
 let _logsCache = [];
 function tagClass(tag){
@@ -316,6 +317,7 @@ function logRow(l, compact){
     <div class="log-main">
       <div class="log-meta">
         <span class="tag-badge ${tagClass(l.tag)}">${esc(l.tag||'info')}</span>
+        <span class="tag-badge tag-loader">${esc(l.loaderSlug||'rdx')}</span>
         <strong style="color:var(--accent2);font-size:11px">[${esc(l.level||'INFO')}]</strong>
         <span style="font-size:11px;color:var(--text2)">${esc(l.pkg||'-')}</span>
         <span style="font-size:10px;color:var(--muted)">${esc(l.ts||'')}</span>
@@ -336,8 +338,10 @@ function downloadLog(id){
 }
 async function loadLogs(){
   const tag=(document.getElementById('logTagFilter')?.value||'').trim();
+  const loaderSlug=(document.getElementById('logLoaderFilter')?.value||'').trim().toLowerCase();
+  const qs=[tag?'tag='+encodeURIComponent(tag):'',loaderSlug?'loaderSlug='+encodeURIComponent(loaderSlug):''].filter(Boolean).join('&');
   try{
-    const d=await api('/api/logs'+(tag?'?tag='+encodeURIComponent(tag):''));
+    const d=await api('/api/logs'+(qs?'?'+qs:''));
     _logsCache=d.logs||[];
     const el=document.getElementById('logsBody');
     if(el)el.innerHTML=_logsCache.length?_logsCache.map(l=>logRow(l,false)).join(''):'<div style="color:var(--muted)">No logs for this tag.</div>';
@@ -362,7 +366,7 @@ document.addEventListener('click',async e=>{
   if(b.dataset.edit)return editLoader(b.dataset.edit);
   if(b.dataset.del){if(confirm('Delete loader '+b.dataset.del+'?')){await api('/api/loaders/'+encodeURIComponent(b.dataset.del),{method:'DELETE'});toast('Deleted');await boot()}return}
   if(b.dataset.ticket)return soTicket(b.dataset.ticket);
-  if(b.dataset.ddev){await api('/api/debug-devices/'+encodeURIComponent(b.dataset.ddev),{method:'DELETE'});toast('Removed');await boot();return}
+  if(b.dataset.ddev){const [sl,id]=b.dataset.ddev.split('|');await api('/api/debug-devices/'+encodeURIComponent(id)+'?loaderSlug='+encodeURIComponent(sl),{method:'DELETE'});toast('Removed');await boot();return}
   if(b.dataset.tab){applyTab(b.dataset.tab, b);return}
 });
 document.getElementById('loginBtn').addEventListener('click',login);
@@ -371,10 +375,12 @@ document.getElementById('menuBtn').addEventListener('click',()=>document.getElem
 document.getElementById('saveLoader').addEventListener('click',saveLoader);
 document.getElementById('refreshLogs').addEventListener('click',loadLogs);
 document.getElementById('logTagFilter').addEventListener('change',loadLogs);
+document.getElementById('logLoaderFilter').addEventListener('input',loadLogs);
 document.getElementById('goLogsBtn').addEventListener('click',()=>applyTab('logs'));
 document.getElementById('addDev').addEventListener('click',async()=>{
   const id=document.getElementById('devId').value.trim();if(!id)return;
-  try{await api('/api/debug-devices',{method:'POST',body:JSON.stringify({deviceId:id})});document.getElementById('devId').value='';toast('Device unlocked');await boot()}
+  const loaderSlug=document.getElementById('devLoader').value.trim().toLowerCase()||'rdx';
+  try{await api('/api/debug-devices',{method:'POST',body:JSON.stringify({deviceId:id,loaderSlug})});document.getElementById('devId').value='';toast('Device unlocked for '+loaderSlug);await boot()}
   catch(e){toast(e.message)}
 });
 if(token)boot().catch(()=>logout());

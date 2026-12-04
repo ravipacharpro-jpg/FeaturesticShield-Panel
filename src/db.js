@@ -21,6 +21,26 @@ async function sql(strings, ...values) {
   return (await pool.query(query, values)).rows;
 }
 
+async function migrateLoaderIsolation() {
+  await sql`ALTER TABLE shield_debug_devices ADD COLUMN IF NOT EXISTS loader_slug VARCHAR(64) DEFAULT ''`;
+  await sql`ALTER TABLE shield_logs ADD COLUMN IF NOT EXISTS loader_slug VARCHAR(64) DEFAULT ''`;
+  await sql`ALTER TABLE shield_bans ADD COLUMN IF NOT EXISTS loader_slug VARCHAR(64) DEFAULT ''`;
+  await sql`CREATE INDEX IF NOT EXISTS idx_shield_logs_loader ON shield_logs(loader_slug, id DESC)`;
+  // Old table had a single-column PK on device_id — rebuild with composite PK.
+  const oldPk = await sql`SELECT conname FROM pg_constraint WHERE conrelid = 'public.shield_debug_devices'::regclass AND contype = 'p' AND array_length(conkey, 1) = 1`;
+  if (oldPk.length) {
+    await sql`CREATE TABLE shield_debug_devices_v2 (
+      loader_slug VARCHAR(64) DEFAULT '', device_id VARCHAR(256) NOT NULL,
+      note TEXT DEFAULT '', created_at TIMESTAMPTZ DEFAULT NOW(),
+      PRIMARY KEY (loader_slug, device_id)
+    )`;
+    await sql`INSERT INTO shield_debug_devices_v2 (loader_slug, device_id, note, created_at)
+      SELECT loader_slug, device_id, note, created_at FROM shield_debug_devices ON CONFLICT DO NOTHING`;
+    await sql`DROP TABLE shield_debug_devices`;
+    await sql`ALTER TABLE shield_debug_devices_v2 RENAME TO shield_debug_devices`;
+  }
+}
+
 let _ready = null;
 async function initDb() {
   if (_ready) return _ready;
@@ -30,6 +50,7 @@ async function initDb() {
     if (probe[0]?.tbl) {
       await sql`ALTER TABLE shield_logs ADD COLUMN IF NOT EXISTS tag VARCHAR(32) DEFAULT 'info'`;
       await sql`CREATE INDEX IF NOT EXISTS idx_shield_logs_tag ON shield_logs(tag, id DESC)`;
+      await migrateLoaderIsolation();
       return;
     }
     await sql`CREATE TABLE IF NOT EXISTS shield_admins (
@@ -88,6 +109,7 @@ async function initDb() {
       expires_at TIMESTAMPTZ,
       updated_at TIMESTAMPTZ DEFAULT NOW()
     )`;
+    await migrateLoaderIsolation();
     console.log('[Shield DB] schema ready');
   })().catch(e => { _ready = null; throw e; });
   return _ready;

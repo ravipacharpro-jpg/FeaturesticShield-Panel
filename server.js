@@ -133,7 +133,7 @@ app.get('/api/me', requireAuth, (req, res) => res.json({ user: req.admin }));
 app.get('/api/state', requireAuth, async (_req, res) => {
   const [loaders, devices, stats] = await Promise.all([
     sql`SELECT * FROM shield_loaders ORDER BY slug`,
-    sql`SELECT device_id, note, created_at FROM shield_debug_devices ORDER BY created_at DESC`,
+    sql`SELECT loader_slug, device_id, note, created_at FROM shield_debug_devices ORDER BY created_at DESC`,
     sql`SELECT ${_logBuffer.length}::int AS logs, (SELECT count(*) FROM shield_audit) AS audits`
   ]);
   res.json({ loaders, debugDevices: devices, stats: stats[0] });
@@ -178,20 +178,23 @@ app.delete('/api/loaders/:slug', requireAuth, async (req, res) => {
 
 app.post('/api/debug-devices', requireAuth, async (req, res) => {
   const id = String(req.body?.deviceId || '').trim().slice(0, 256);
+  const loaderSlug = String(req.body?.loaderSlug || 'rdx').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'rdx';
   if (!id) return res.status(400).json({ error: 'deviceId required' });
-  await sql`INSERT INTO shield_debug_devices (device_id, note) VALUES (${id}, ${String(req.body?.note || '').slice(0,200)}) ON CONFLICT (device_id) DO UPDATE SET note=EXCLUDED.note`;
-  await audit(req.admin.username, 'DEBUG_DEVICE_ADDED', id, req);
+  await sql`INSERT INTO shield_debug_devices (loader_slug, device_id, note) VALUES (${loaderSlug}, ${id}, ${String(req.body?.note || '').slice(0,200)}) ON CONFLICT (loader_slug, device_id) DO UPDATE SET note=EXCLUDED.note`;
+  await audit(req.admin.username, 'DEBUG_DEVICE_ADDED', `${loaderSlug}:${id}`, req);
   res.json({ ok: true });
 });
 
 app.delete('/api/debug-devices/:id', requireAuth, async (req, res) => {
-  await sql`DELETE FROM shield_debug_devices WHERE device_id = ${req.params.id}`;
-  await audit(req.admin.username, 'DEBUG_DEVICE_REMOVED', req.params.id, req);
+  const loaderSlug = String(req.query.loaderSlug || 'rdx').trim().toLowerCase() || 'rdx';
+  await sql`DELETE FROM shield_debug_devices WHERE loader_slug = ${loaderSlug} AND device_id = ${req.params.id}`;
+  await audit(req.admin.username, 'DEBUG_DEVICE_REMOVED', `${loaderSlug}:${req.params.id}`, req);
   res.json({ ok: true });
 });
 
 app.get('/api/debug-ticket/:deviceId', requireAuth, (req, res) => {
-  res.json({ ticket: ticket({ d: req.params.deviceId, k: 'debug' }, 15 * 60 * 1000, SESSION_SECRET) });
+  const loaderSlug = String(req.query.loaderSlug || 'rdx').trim().toLowerCase() || 'rdx';
+  res.json({ ticket: ticket({ d: req.params.deviceId, s: loaderSlug, k: 'debug' }, 15 * 60 * 1000, SESSION_SECRET) });
 });
 
 // Public SDK config. Debug bypass requires BOTH a whitelisted device and a
@@ -204,10 +207,14 @@ app.get('/api/config', async (req, res) => {
     const rows = await sql`SELECT * FROM shield_loaders WHERE (${slug} <> '' AND slug = ${slug}) OR (${pkg} <> '' AND package_name = ${pkg}) LIMIT 1`;
     const l = rows[0];
     if (!l) return res.status(404).json({ error: 'unknown loader' });
-    const whitelisted = deviceId ? (await sql`SELECT 1 FROM shield_debug_devices WHERE device_id = ${deviceId} LIMIT 1`).length > 0 : false;
+    const whitelisted = deviceId
+      ? (await sql`SELECT 1 FROM shield_debug_devices WHERE device_id = ${deviceId} AND (loader_slug = ${l.slug} OR loader_slug = '') LIMIT 1`).length > 0
+      : false;
     const t = readTicket(req.headers['x-debug-ticket'], SESSION_SECRET);
-    const isDebug = whitelisted && t && t.k === 'debug' && t.d === deviceId;
-    const ban = deviceId ? (await sql`SELECT reason, expires_at FROM shield_bans WHERE device_id = ${deviceId} AND (expires_at IS NULL OR expires_at > NOW()) LIMIT 1`)[0] : null;
+    const isDebug = whitelisted && t && t.k === 'debug' && t.d === deviceId && (!t.s || t.s === l.slug);
+    const ban = deviceId
+      ? (await sql`SELECT reason, expires_at FROM shield_bans WHERE device_id = ${deviceId} AND (loader_slug = ${l.slug} OR loader_slug = '') AND (expires_at IS NULL OR expires_at > NOW()) LIMIT 1`)[0]
+      : null;
     if (ban) return res.json({ slug: l.slug, blocked: true, reason: ban.reason });
     const origin = `${req.protocol}://${req.get('host')}`;
     res.json({
@@ -284,6 +291,7 @@ async function storeLog(entry) {
     level: cleanText(entry.level || 'INFO', 24),
     message: cleanText(entry.message, 8000),
     source: cleanText(entry.source || 'sdk', 32),
+    loaderSlug: cleanText(entry.loaderSlug || entry.slug || 'rdx', 64).toLowerCase(),
     tag: classifyTag(entry)
   };
   _logBuffer.unshift(full);
@@ -303,9 +311,11 @@ app.get('/api/logs', requireAuth, async (req, res) => {
   const pkg = String(req.query.pkg || '').slice(0,128);
   const level = String(req.query.level || '').slice(0,24);
   const tag = String(req.query.tag || '').slice(0,32);
+  const loaderSlug = String(req.query.loaderSlug || '').slice(0,64).toLowerCase();
   const limit = Math.min(parseInt(req.query.limit) || 100, 300);
   const rows = _logBuffer.filter(l =>
     (!pkg || l.pkg === pkg) && (!level || l.level === level) && (!tag || l.tag === tag)
+      && (!loaderSlug || l.loaderSlug === loaderSlug)
   ).slice(0, limit);
   res.json({ logs: rows });
 });
