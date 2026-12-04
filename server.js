@@ -337,6 +337,12 @@ app.get('/api/logs', requireAuth, async (req, res) => {
   res.json({ logs: rows });
 });
 
+app.delete('/api/logs', requireAuth, async (req, res) => {
+  const cleared = _logBuffer.length;
+  _logBuffer.length = 0;
+  res.json({ ok: true, cleared });
+});
+
 app.get('/api/audit', requireAuth, async (req, res) => {
   const limit = Math.min(parseInt(req.query.limit) || 100, 300);
   const rows = await sql`SELECT * FROM shield_audit ORDER BY id DESC LIMIT ${limit}`;
