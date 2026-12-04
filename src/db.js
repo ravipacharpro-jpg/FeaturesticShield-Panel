@@ -48,6 +48,7 @@ async function initDb() {
     // Fast path: skip ~10 DDL round-trips on every cold start.
     const probe = await sql`SELECT to_regclass('public.shield_loaders') AS tbl`;
     if (probe[0]?.tbl) {
+      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS connect_secret TEXT DEFAULT ''`;
       await sql`ALTER TABLE shield_logs ADD COLUMN IF NOT EXISTS tag VARCHAR(32) DEFAULT 'info'`;
       await sql`CREATE INDEX IF NOT EXISTS idx_shield_logs_tag ON shield_logs(tag, id DESC)`;
       await migrateLoaderIsolation();
@@ -66,6 +67,7 @@ async function initDb() {
       package_name VARCHAR(128) NOT NULL,
       login_panel_url TEXT DEFAULT '',
       sdk_key VARCHAR(128) DEFAULT '',
+      connect_secret TEXT DEFAULT '',
       so_url TEXT DEFAULT '',
       so_url2 TEXT DEFAULT '',
       sock_url TEXT DEFAULT '',

@@ -162,9 +162,9 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
   }
   b.loginPanelUrl = loginUrl; b.soUrl = soUrl; b.soUrl2 = soUrl2; b.sockUrl = sockUrl;
   await sql`
-    INSERT INTO shield_loaders (slug, name, package_name, login_panel_url, sdk_key, so_url, so_url2, sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog, updated_at)
-    VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${String(b.sdkKey || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, NOW())
-    ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=EXCLUDED.sdk_key, so_url=EXCLUDED.so_url, so_url2=EXCLUDED.so_url2, sock_url=EXCLUDED.sock_url, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, updated_at=NOW()
+    INSERT INTO shield_loaders (slug, name, package_name, login_panel_url, sdk_key, connect_secret, so_url, so_url2, sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog, updated_at)
+    VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${String(b.sdkKey || '').slice(0,128)}, ${String(b.connectSecret || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, NOW())
+    ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=EXCLUDED.sdk_key, connect_secret=EXCLUDED.connect_secret, so_url=EXCLUDED.so_url, so_url2=EXCLUDED.so_url2, sock_url=EXCLUDED.sock_url, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, updated_at=NOW()
   `;
   await audit(req.admin.username, 'LOADER_SAVED', slug, req);
   res.json({ ok: true });
@@ -219,7 +219,7 @@ app.get('/api/config', async (req, res) => {
     const origin = `${req.protocol}://${req.get('host')}`;
     res.json({
       slug: l.slug, packageName: l.package_name, loginPanelUrl: l.login_panel_url,
-      sdkKey: l.sdk_key,
+      sdkKey: l.sdk_key, connectSecret: l.connect_secret || '',
       // Liger/RDX stream their payload directly from the configured GitHub link
       // so a same-name replacement is picked up without a ticket/proxy cache.
       soUrl: (l.slug === 'liger-loader' || l.slug === 'rdx-loader') ? l.so_url : (l.so_url ? `${origin}/api/so/${encodeURIComponent(l.slug)}` : ''),
