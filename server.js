@@ -249,8 +249,9 @@ app.get('/api/config', async (req, res) => {
 function cleanText(v, n = 8000) { return String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').slice(0, n); }
 function classifyTag(entry) {
   const t = String(entry?.tag || '').trim().toLowerCase();
-  if (['so crash', 'sdk crash', 'loader crash', 'info'].includes(t)) return t;
+  if (['cracking', 'so crash', 'sdk crash', 'loader crash', 'info'].includes(t)) return t;
   const text = `${entry?.message || ''} ${entry?.pkg || ''} ${entry?.source || ''}`;
+  if (/security_tamper|tamper|xposed|lsposed|frida|canary|reqable|httptoolkit|mitm|proxy|tracer|debugger|crack|hook/i.test(text)) return 'cracking';
   if (/lib[a-z0-9_.-]*\.so|sigsegv|sigbus|native|fault.offset| crash/i.test(text)) return 'so crash';
   if (/sdk|aar|mundo|microg|gms/i.test(text)) return 'sdk crash';
   if (/loader|connect|login|session|auth/i.test(text)) return 'loader crash';
@@ -357,8 +358,9 @@ async function archiveLogToB2(entry) {
       _b2Upload = { ts: Date.now(), url: u.uploadUrl, token: u.authorizationToken };
     }
     const body = Buffer.from(JSON.stringify(entry));
-    const day = new Date(entry.ts || Date.now()).toISOString().slice(0, 10);
-    const fileName = `logs/${day}/${Date.now()}-${String(entry.tag || 'info').replace(/\s+/g, '-')}.json`;
+    const slugDir = String(entry.loaderSlug || 'rdx').replace(/[^a-z0-9_-]/gi, '') || 'rdx';
+    const tagDir = String(entry.tag || 'info').replace(/\s+/g, '-').toLowerCase();
+    const fileName = `logs/${slugDir}/${tagDir}/${Date.now()}.json`;
     const r = await fetch(_b2Upload.url, {
       method: 'POST',
       headers: {
@@ -376,6 +378,13 @@ async function archiveLogToB2(entry) {
 // Nothing is written to the database anymore.
 const _logBuffer = [];
 let _logSeq = 0;
+let _lastPruneTs = 0;
+async function pruneOldLogs() {
+  const now = Date.now();
+  if (now - _lastPruneTs < 10 * 60 * 1000) return;
+  _lastPruneTs = now;
+  try { await sql`DELETE FROM shield_logs WHERE ts < NOW() - INTERVAL '2 days'`; } catch (_) {}
+}
 async function storeLog(entry) {
   const full = {
     id: ++_logSeq,
@@ -390,7 +399,14 @@ async function storeLog(entry) {
   };
   _logBuffer.unshift(full);
   if (_logBuffer.length > 200) _logBuffer.length = 200;
-  if (process.env.B2_LOGS_ENABLED === 'true') {
+  try {
+    await sql`
+      INSERT INTO shield_logs (ts, pkg, device_id, level, message, source, tag, loader_slug)
+      VALUES (${full.ts}, ${full.pkg}, ${full.device_id}, ${full.level}, ${full.message}, ${full.source}, ${full.tag}, ${full.loaderSlug})
+    `;
+    await pruneOldLogs();
+  } catch (_) {}
+  if (process.env.B2_LOGS_ENABLED !== 'false') {
     await archiveLogToB2(full);
   }
 }
@@ -408,17 +424,37 @@ app.get('/api/logs', requireAuth, async (req, res) => {
   const level = String(req.query.level || '').slice(0,24);
   const tag = String(req.query.tag || '').slice(0,32);
   const loaderSlug = String(req.query.loaderSlug || '').slice(0,64).toLowerCase();
+  const q = String(req.query.q || '').trim().slice(0,128);
   const limit = Math.min(parseInt(req.query.limit) || 100, 300);
-  const rows = _logBuffer.filter(l =>
-    (!pkg || l.pkg === pkg) && (!level || l.level === level) && (!tag || l.tag === tag)
-      && (!loaderSlug || l.loaderSlug === loaderSlug)
-  ).slice(0, limit);
-  res.json({ logs: rows });
+  try {
+    await pruneOldLogs();
+    const rows = await sql`
+      SELECT id, ts, pkg, device_id, level, message, source, tag, loader_slug AS "loaderSlug"
+      FROM shield_logs
+      WHERE ts >= NOW() - INTERVAL '2 days'
+        AND (${pkg} = '' OR pkg = ${pkg})
+        AND (${level} = '' OR level = ${level})
+        AND (${tag} = '' OR tag = ${tag})
+        AND (${loaderSlug} = '' OR LOWER(loader_slug) = ${loaderSlug})
+        AND (${q} = '' OR message ILIKE ${'%' + q + '%'} OR pkg ILIKE ${'%' + q + '%'})
+      ORDER BY id DESC
+      LIMIT ${limit}
+    `;
+    return res.json({ logs: rows });
+  } catch (_) {
+    const rows = _logBuffer.filter(l =>
+      (!pkg || l.pkg === pkg) && (!level || l.level === level) && (!tag || l.tag === tag)
+        && (!loaderSlug || l.loaderSlug === loaderSlug)
+        && (!q || l.message.toLowerCase().includes(q.toLowerCase()))
+    ).slice(0, limit);
+    return res.json({ logs: rows });
+  }
 });
 
 app.delete('/api/logs', requireAuth, async (req, res) => {
   const cleared = _logBuffer.length;
   _logBuffer.length = 0;
+  try { await sql`DELETE FROM shield_logs`; } catch (_) {}
   res.json({ ok: true, cleared });
 });
 
