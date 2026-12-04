@@ -7,7 +7,7 @@ const rawUrl = process.env.SHIELD_DATABASE_URL || process.env.DATABASE_URL || ''
 const pool = new Pool({
   connectionString: rawUrl.replace(/([?&])sslmode=[^&]*(&|$)/, (_, p1, p2) => (p2 === '&' ? p1 : '')).replace(/[?&]$/, ''),
   ssl: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'false' ? { rejectUnauthorized: false } : { rejectUnauthorized: true },
-  max: 5,
+  max: 2,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000
 });

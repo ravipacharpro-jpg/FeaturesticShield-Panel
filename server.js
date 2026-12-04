@@ -32,7 +32,8 @@ function ensureDb() {
   return _dbReady;
 }
 app.use(async (req, res, next) => {
-  if (req.path.startsWith('/api')) {
+  // .so vault and health must work even if the DB pool is exhausted.
+  if (req.path.startsWith('/api') && req.path !== '/api/v2/stream/rdx-vault' && req.path !== '/api/health') {
     try { await ensureDb(); } catch (e) { return res.status(500).json({ error: 'Database unavailable: ' + e.message }); }
   }
   next();
@@ -133,7 +134,7 @@ app.get('/api/state', requireAuth, async (_req, res) => {
   const [loaders, devices, stats] = await Promise.all([
     sql`SELECT * FROM shield_loaders ORDER BY slug`,
     sql`SELECT device_id, note, created_at FROM shield_debug_devices ORDER BY created_at DESC`,
-    sql`SELECT (SELECT count(*) FROM shield_logs) AS logs, (SELECT count(*) FROM shield_audit) AS audits`
+    sql`SELECT ${_logBuffer.length}::int AS logs, (SELECT count(*) FROM shield_audit) AS audits`
   ]);
   res.json({ loaders, debugDevices: devices, stats: stats[0] });
 });
@@ -270,8 +271,13 @@ async function archiveLogToB2(entry) {
     if (!r.ok) _b2Upload = null;
   } catch (_) { _b2Upload = null; }
 }
+// Logs are kept in a small in-memory ring for the live UI and archived to B2.
+// Nothing is written to the database anymore.
+const _logBuffer = [];
+let _logSeq = 0;
 async function storeLog(entry) {
   const full = {
+    id: ++_logSeq,
     ts: entry.ts || new Date().toISOString(),
     pkg: cleanText(entry.pkg, 128),
     device_id: cleanText(entry.deviceId || entry.device_id, 256),
@@ -280,10 +286,8 @@ async function storeLog(entry) {
     source: cleanText(entry.source || 'sdk', 32),
     tag: classifyTag(entry)
   };
-  await sql`
-    INSERT INTO shield_logs (ts, pkg, device_id, level, message, source, tag)
-    VALUES (${full.ts}, ${full.pkg}, ${full.device_id}, ${full.level}, ${full.message}, ${full.source}, ${full.tag})
-  `;
+  _logBuffer.unshift(full);
+  if (_logBuffer.length > 200) _logBuffer.length = 200;
   await archiveLogToB2(full);
 }
 app.post('/api/logs', rateLimit('logs', 120, 60 * 1000), async (req, res) => {
@@ -300,12 +304,9 @@ app.get('/api/logs', requireAuth, async (req, res) => {
   const level = String(req.query.level || '').slice(0,24);
   const tag = String(req.query.tag || '').slice(0,32);
   const limit = Math.min(parseInt(req.query.limit) || 100, 300);
-  const rows = await sql`
-    SELECT * FROM shield_logs
-    WHERE (${pkg} = '' OR pkg = ${pkg}) AND (${level} = '' OR level = ${level})
-      AND (${tag} = '' OR tag = ${tag})
-    ORDER BY id DESC LIMIT ${limit}
-  `;
+  const rows = _logBuffer.filter(l =>
+    (!pkg || l.pkg === pkg) && (!level || l.level === level) && (!tag || l.tag === tag)
+  ).slice(0, limit);
   res.json({ logs: rows });
 });
 
