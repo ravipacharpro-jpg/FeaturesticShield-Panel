@@ -508,27 +508,47 @@ app.get('/api/so/:slug', async (req, res) => {
     if (/^b2:\/\//i.test(target)) {
       const auth = await ensureB2Auth();
       if (!auth || !auth.downloadUrl) return res.status(502).json({ error: 'b2 auth failed' });
-      const b2Path = target.replace(/^b2:\/\//i, '').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
-      upstream = await fetch(`${auth.downloadUrl}/file/${encodeURIComponent(auth.bucketName)}/${b2Path}`, {
+      const rawPath = target.replace(/^b2:\/\//i, '').replace(/^\/+/, '');
+      const b2Path = rawPath.split('/').map(encodeURIComponent).join('/');
+      const directUrl = `${auth.downloadUrl}/file/${encodeURIComponent(auth.bucketName)}/${b2Path}`;
+      upstream = await fetch(directUrl, {
         cache: 'no-store',
         headers: { Authorization: auth.token },
         signal: AbortSignal.timeout(20000)
       });
+      if (!upstream.ok) return res.status(502).json({ error: 'upstream error' });
+      const len = Number(upstream.headers.get('content-length') || 0);
+      if (len > 4000000 && process.env.B2_BUCKET_ID) {
+        try { upstream.body?.cancel(); } catch (_) {}
+        const daRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_get_download_authorization`, {
+          method: 'POST',
+          headers: { Authorization: auth.token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bucketId: process.env.B2_BUCKET_ID, fileNamePrefix: rawPath, validDurationInSeconds: 60 }),
+          signal: AbortSignal.timeout(6000)
+        });
+        if (daRes.ok) {
+          const da = await daRes.json();
+          return res.redirect(302, `${directUrl}?Authorization=${encodeURIComponent(da.authorizationToken)}`);
+        }
+      }
     } else if (/^https:\/\//i.test(target)) {
       upstream = await fetch(target, {
         cache: 'no-store',
         headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
         signal: AbortSignal.timeout(15000)
       });
+      if (!upstream.ok) return res.status(502).json({ error: 'upstream error' });
     } else {
       return res.status(404).json({ error: 'module not found' });
     }
-    if (!upstream.ok) return res.status(502).json({ error: 'upstream error' });
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${l.slug}.so"`);
+    if (upstream.body) {
+      return Readable.fromWeb(upstream.body).pipe(res);
+    }
     res.send(Buffer.from(await upstream.arrayBuffer()));
   } catch (_) { res.status(502).json({ error: 'proxy fetch failed' }); }
 });
