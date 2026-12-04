@@ -708,8 +708,13 @@ app.post('/api/telegram-webhook', async (req, res) => {
         if (!loaders.length) {
           await tgCall('editMessageText', {
             chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
-            text: `Welcome to <b>Featurestic Injector Bot</b>\n\nYour Telegram ID: <code>${tgId}</code>\n\nAbhi is ID se koi loader link nahi hai. Neeche button se ID copy karke Admin ko bhejein.`,
-            reply_markup: { inline_keyboard: [[{ text: 'Copy Telegram ID', copy_text: { text: tgId } }]] }
+            text: `Welcome to <b>Featurestic Injector Bot</b>\n\nYour Telegram ID: <code>${tgId}</code>\n\nAbhi is ID se koi loader link nahi hai. Neeche button se ID copy karein ya seedha @FeaturesticOwner ko bhejein:`,
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: 'Copy Telegram ID', copy_text: { text: tgId } }],
+                [{ text: 'Send ID to @FeaturesticOwner', url: `https://t.me/FeaturesticOwner?text=${encodeURIComponent('My Telegram ID: ' + tgId)}` }]
+              ]
+            }
           });
           return res.json({ ok: true });
         }
@@ -823,8 +828,13 @@ app.post('/api/telegram-webhook', async (req, res) => {
         await tgCall('sendMessage', {
           chat_id: chatId, parse_mode: 'HTML',
           text: `Welcome to <b>Featurestic Injector Bot</b>\n\nYour Telegram ID: <code>${tgId}</code>\n\n` +
-                `Abhi is ID se koi loader link nahi hai. Neeche button par tap karke apni ID copy karein aur Admin ko bhejein:`,
-          reply_markup: { inline_keyboard: [[{ text: 'Copy Telegram ID', copy_text: { text: tgId } }]] }
+                `Abhi is ID se koi loader link nahi hai. Neeche button par tap karke ID copy karein ya seedha @FeaturesticOwner ko bhejein:`,
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: 'Copy Telegram ID', copy_text: { text: tgId } }],
+              [{ text: 'Send ID to @FeaturesticOwner', url: `https://t.me/FeaturesticOwner?text=${encodeURIComponent('My Telegram ID: ' + tgId)}` }]
+            ]
+          }
         });
       } else {
         await tgCall('sendMessage', {
