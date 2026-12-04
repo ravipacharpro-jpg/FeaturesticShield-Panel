@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
 const path = require('path');
+const fs = require('fs');
 const bcrypt = require('bcryptjs');
 const { sql, initDb } = require('./src/db');
 
@@ -372,6 +373,33 @@ app.post('/api/internal/device-ban', rateLimit('internal', 300, 60 * 1000),
     await sql`INSERT INTO shield_bans (device_id, reason, source, expires_at, updated_at) VALUES (${id}, ${cleanText(req.body.reason,255)}, ${cleanText(req.body.source,32)}, NOW() + (${hours} || ' hours')::interval, NOW()) ON CONFLICT (device_id) DO UPDATE SET reason=EXCLUDED.reason, source=EXCLUDED.source, expires_at=EXCLUDED.expires_at, updated_at=NOW()`;
     res.json({ ok: true });
   });
+
+// RDX .so delivery — now served from the Shield panel only.
+// Auth: Key-Panel signed stream ticket (shared RDX_CROSS_PANEL_SECRET).
+app.all('/api/v2/stream/rdx-vault', (req, res) => {
+  try {
+    const raw = String(req.query.ticket || req.headers['x-stream-ticket'] || '').trim();
+    const serial = String(req.query.serial || '').trim();
+    const [body, sig] = raw.split('.');
+    const expected = crypto.createHmac('sha256', CROSS_SECRET).update(body || '').digest('base64url');
+    if (!body || !sig || !safeEqual(sig, expected)) return res.status(403).json({ error: 'Invalid stream ticket' });
+    let data;
+    try { data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); }
+    catch (_) { return res.status(403).json({ error: 'Invalid ticket payload' }); }
+    if (!data.k || !data.exp || Date.now() > Number(data.exp)) return res.status(403).json({ error: 'Ticket expired' });
+    if (serial && data.s && data.s !== serial) return res.status(403).json({ error: 'Device mismatch' });
+    const file = path.join(__dirname, 'plugins', 'libRDXLOADER01.so');
+    if (!fs.existsSync(file)) return res.status(404).json({ error: 'RDX payload not found' });
+    const stat = fs.statSync(file);
+    res.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': stat.size,
+      'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+      'Pragma': 'no-cache'
+    });
+    return fs.createReadStream(file).pipe(res);
+  } catch (e) { return res.status(500).json({ error: 'Stream error' }); }
+});
 
 app.get('*', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
