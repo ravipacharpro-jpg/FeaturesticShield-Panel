@@ -201,6 +201,11 @@ app.get('/api/debug-ticket/:deviceId', requireAuth, (req, res) => {
 // signed, short-lived ticket issued by an admin — not a self-asserted ID.
 app.get('/api/config', async (req, res) => {
   try {
+    const ua = String(req.headers['user-agent'] || '');
+    const isNativeClient = /(dalvik|okhttp|java|android|featurestic)/i.test(ua) && !/(mozilla|chrome|safari|firefox|edge|opera|curl|wget|python|postman|insomnia)/i.test(ua);
+    if (!isNativeClient) {
+      return res.status(403).json({ error: 'Direct access blocked' });
+    }
     const slug = String(req.query.slug || '').trim();
     const pkg = String(req.query.pkg || '').trim();
     const deviceId = String(req.query.device_id || '').trim();
@@ -216,7 +221,8 @@ app.get('/api/config', async (req, res) => {
       ? (await sql`SELECT reason, expires_at FROM shield_bans WHERE device_id = ${deviceId} AND (loader_slug = ${l.slug} OR loader_slug = '') AND (expires_at IS NULL OR expires_at > NOW()) LIMIT 1`)[0]
       : null;
     if (ban) return res.json({ slug: l.slug, blocked: true, reason: ban.reason });
-    const origin = `${req.protocol}://${req.get('host')}`;
+    const origin = `https://${req.get('host')}`;
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.json({
       slug: l.slug, packageName: l.package_name, loginPanelUrl: l.login_panel_url,
       sdkKey: l.sdk_key, connectSecret: l.connect_secret || '',
