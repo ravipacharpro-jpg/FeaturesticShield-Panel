@@ -195,6 +195,7 @@
           <div class="field"><label>.so URL #1</label><input id="f-so" type="text" /></div>
           <div class="field"><label>.so URL #2</label><input id="f-so2" type="text" /></div>
           <div class="field"><label>Sock URL</label><input id="f-sock" type="text" /></div>
+          <div class="field"><label>Owner Telegram ID(s)</label><input id="f-tg" type="text" placeholder="e.g. 123456789" /></div>
         </div>
         <div class="row" style="margin:14px 0">
           <label class="row" style="text-transform:none;letter-spacing:0"><input id="f-tamper" type="checkbox" checked /> Block on tamper</label>
@@ -288,13 +289,13 @@ function renderLoaders(){
 }
 function editLoader(slug){
   const l=loaders.find(x=>x.slug===slug);if(!l)return;
-  for(const [k,v] of Object.entries({'f-slug':l.slug,'f-name':l.name,'f-pkg':l.package_name,'f-sdk':l.sdk_key,'f-login':l.login_panel_url,'f-so':l.so_url,'f-so2':l.so_url2,'f-sock':l.sock_url}))document.getElementById(k).value=v||'';
+  for(const [k,v] of Object.entries({'f-slug':l.slug,'f-name':l.name,'f-pkg':l.package_name,'f-sdk':l.sdk_key,'f-login':l.login_panel_url,'f-so':l.so_url,'f-so2':l.so_url2,'f-sock':l.sock_url,'f-tg':l.owner_telegram_id}))document.getElementById(k).value=v||'';
   document.getElementById('f-tamper').checked=!!l.block_on_tamper;document.getElementById('f-watch').checked=!!l.enable_watchdog;
   document.querySelector('[data-pane=loaders]').scrollIntoView({behavior:'smooth'});
 }
 async function saveLoader(){
   const g=id=>document.getElementById(id).value.trim();
-  const b={slug:g('f-slug'),name:g('f-name'),packageName:g('f-pkg'),sdkKey:g('f-sdk'),loginPanelUrl:g('f-login'),soUrl:g('f-so'),soUrl2:g('f-so2'),sockUrl:g('f-sock'),blockOnTamper:document.getElementById('f-tamper').checked,enableWatchdog:document.getElementById('f-watch').checked};
+  const b={slug:g('f-slug'),name:g('f-name'),packageName:g('f-pkg'),sdkKey:g('f-sdk'),loginPanelUrl:g('f-login'),soUrl:g('f-so'),soUrl2:g('f-so2'),sockUrl:g('f-sock'),ownerTelegramId:g('f-tg'),blockOnTamper:document.getElementById('f-tamper').checked,enableWatchdog:document.getElementById('f-watch').checked};
   try{await api('/api/loaders',{method:'POST',body:JSON.stringify(b)});toast('Loader saved');await boot()}
   catch(e){toast(e.message)}
 }

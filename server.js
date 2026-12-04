@@ -147,7 +147,7 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
   const normUrl = (v, allowWs = false) => {
     const s = String(v || '').trim();
     if (!s) return '';
-    const ok = allowWs ? /^(https?|wss?):\/\//i : /^https?:\/\//i;
+    const ok = allowWs ? /^(https?|wss?|b2):\/\//i : /^(https?|b2):\/\//i;
     if (ok.test(s)) return s;
     if (/^(javascript|data|file):/i.test(s)) return null;
     if (/^[a-z0-9.-]+(:\d+)?(\/|$)/i.test(s)) return 'https://' + s;
@@ -158,13 +158,14 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
   const soUrl2 = normUrl(b.soUrl2);
   const sockUrl = normUrl(b.sockUrl, true);
   if ([loginUrl, soUrl, soUrl2, sockUrl].some(v => v === null)) {
-    return res.status(400).json({ error: 'Invalid URL. Use http(s)://, ws(s):// for sock, or a plain domain.' });
+    return res.status(400).json({ error: 'Invalid URL. Use http(s)://, ws(s):// for sock, b2://, or a plain domain.' });
   }
+  const ownerTg = String(b.ownerTelegramId || '').replace(/[^0-9,]/g, '').replace(/^,+|,+$/g, '').slice(0, 256);
   b.loginPanelUrl = loginUrl; b.soUrl = soUrl; b.soUrl2 = soUrl2; b.sockUrl = sockUrl;
   await sql`
-    INSERT INTO shield_loaders (slug, name, package_name, login_panel_url, sdk_key, connect_secret, so_url, so_url2, sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog, updated_at)
-    VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${String(b.sdkKey || '').slice(0,128)}, ${String(b.connectSecret || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, NOW())
-    ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=EXCLUDED.sdk_key, connect_secret=EXCLUDED.connect_secret, so_url=EXCLUDED.so_url, so_url2=EXCLUDED.so_url2, sock_url=EXCLUDED.sock_url, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, updated_at=NOW()
+    INSERT INTO shield_loaders (slug, name, package_name, login_panel_url, sdk_key, connect_secret, so_url, so_url2, sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog, owner_telegram_id, updated_at)
+    VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${String(b.sdkKey || '').slice(0,128)}, ${String(b.connectSecret || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, ${ownerTg}, NOW())
+    ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=EXCLUDED.sdk_key, connect_secret=EXCLUDED.connect_secret, so_url=EXCLUDED.so_url, so_url2=EXCLUDED.so_url2, sock_url=EXCLUDED.sock_url, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, owner_telegram_id=EXCLUDED.owner_telegram_id, updated_at=NOW()
   `;
   await audit(req.admin.username, 'LOADER_SAVED', slug, req);
   res.json({ ok: true });
@@ -276,6 +277,58 @@ async function ensureB2Auth() {
   }
   return _b2Auth;
 }
+async function uploadBufferToB2(fileName, buffer, contentType = 'application/octet-stream') {
+  const bucketId = process.env.B2_BUCKET_ID;
+  if (!bucketId) throw new Error('B2_BUCKET_ID missing');
+  const auth = await ensureB2Auth();
+  if (!auth) throw new Error('B2 authorization failed');
+  const uRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_get_upload_url`, {
+    method: 'POST',
+    headers: { Authorization: auth.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ bucketId }),
+    signal: AbortSignal.timeout(8000)
+  });
+  if (!uRes.ok) throw new Error('b2_get_upload_url failed');
+  const u = await uRes.json();
+  const sha1 = crypto.createHash('sha1').update(buffer).digest('hex');
+  const upRes = await fetch(u.uploadUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: u.authorizationToken,
+      'X-Bz-File-Name': encodeURIComponent(fileName),
+      'Content-Type': contentType,
+      'X-Bz-Content-Sha1': sha1
+    },
+    body: buffer,
+    signal: AbortSignal.timeout(25000)
+  });
+  if (!upRes.ok) throw new Error('B2 upload failed: ' + upRes.status);
+  const uploaded = await upRes.json();
+  // Auto-delete older versions of the same file path so B2 stays clean.
+  try {
+    const listRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_list_file_versions`, {
+      method: 'POST',
+      headers: { Authorization: auth.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bucketId, prefix: fileName, maxFileCount: 50 }),
+      signal: AbortSignal.timeout(6000)
+    });
+    if (listRes.ok) {
+      const listData = await listRes.json();
+      for (const f of (listData.files || [])) {
+        if (f.fileName === fileName && f.fileId !== uploaded.fileId) {
+          await fetch(`${auth.apiUrl}/b2api/v2/b2_delete_file_version`, {
+            method: 'POST',
+            headers: { Authorization: auth.token, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fileName: f.fileName, fileId: f.fileId }),
+            signal: AbortSignal.timeout(6000)
+          }).catch(() => {});
+        }
+      }
+    }
+  } catch (_) {}
+  return uploaded;
+}
+
 async function archiveLogToB2(entry) {
   const bucketId = process.env.B2_BUCKET_ID;
   if (!bucketId) return;
@@ -378,7 +431,7 @@ app.get('/api/so/:slug', async (req, res) => {
   }
   const rows = await sql`SELECT * FROM shield_loaders WHERE slug = ${req.params.slug} LIMIT 1`;
   const l = rows[0];
-  const target = req.query.slot === '2' ? l?.so_url2 : l?.so_url;
+  const target = req.query.slot === '2' ? l?.so_url2 : (req.query.slot === 'sock' ? l?.sock_url : l?.so_url);
   if (!target) return res.status(404).json({ error: 'module not found' });
   try {
     let upstream;
@@ -469,6 +522,22 @@ app.all('/api/v2/stream/rdx-vault', async (req, res) => {
       targetUrl = String(rows[0]?.so_url || '').trim();
     } catch (_) {}
 
+    if (targetUrl && /^b2:\/\//i.test(targetUrl)) {
+      try {
+        const auth = await ensureB2Auth();
+        if (!auth || !auth.downloadUrl) return res.status(502).json({ error: 'B2 auth failed' });
+        const b2Path = targetUrl.replace(/^b2:\/\//i, '').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+        const up = await fetch(`${auth.downloadUrl}/file/${encodeURIComponent(auth.bucketName)}/${b2Path}`, {
+          cache: 'no-store',
+          headers: { Authorization: auth.token },
+          signal: AbortSignal.timeout(20000)
+        });
+        if (!up.ok) return res.status(502).json({ error: 'B2 .so error: ' + up.status });
+        const buf = Buffer.from(await up.arrayBuffer());
+        res.writeHead(200, { ...headers, 'Content-Length': buf.length });
+        return res.end(buf);
+      } catch (e) { return res.status(502).json({ error: 'B2 .so fetch failed' }); }
+    }
     if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
       try {
         const fresh = new URL(targetUrl);
@@ -488,6 +557,377 @@ app.all('/api/v2/stream/rdx-vault', async (req, res) => {
     res.writeHead(200, { ...headers, 'Content-Length': stat.size });
     return fs.createReadStream(file).pipe(res);
   } catch (e) { return res.status(500).json({ error: 'Stream error' }); }
+});
+
+// ---- Telegram Bot (@FeaturesticInjectorbot) + Private B2 50MB Upload ----
+const TG_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
+const TG_SECRET = crypto.createHash('sha256').update(SESSION_SECRET + ':tg').digest('hex').slice(0, 32);
+const TG_ADMIN_IDS = new Set((process.env.TELEGRAM_ADMIN_IDS || '').split(',').map(s => s.trim()).filter(Boolean));
+const MAX_BOT_UPLOAD_BYTES = 50 * 1024 * 1024;
+const SLOT_META = {
+  '1': { label: 'First .so (Primary)', col: 'so_url', file: 'main.so' },
+  '2': { label: 'Second .so (Offset)', col: 'so_url2', file: 'offset.so' },
+  'sock': { label: 'Sock (Socket)', col: 'sock_url', file: 'sock.bin' }
+};
+
+async function tgCall(method, body) {
+  if (!TG_TOKEN) return null;
+  const r = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10000)
+  });
+  return r.json().catch(() => null);
+}
+
+async function getLoadersForTg(tgId) {
+  const idStr = String(tgId || '').trim();
+  if (!idStr) return [];
+  if (TG_ADMIN_IDS.has(idStr)) {
+    return sql`SELECT slug, name, package_name, owner_telegram_id FROM shield_loaders ORDER BY slug`;
+  }
+  return sql`
+    SELECT slug, name, package_name, owner_telegram_id
+    FROM shield_loaders
+    WHERE (',' || REPLACE(COALESCE(owner_telegram_id, ''), ' ', '') || ',') LIKE ('%,' || ${idStr} || ',%')
+    ORDER BY slug
+  `;
+}
+
+function buildLoadersKeyboard(loaders) {
+  const rows = loaders.map(l => [{
+    text: `${l.name || l.slug} (${l.package_name})`,
+    callback_data: `pick:${l.slug}`
+  }]);
+  if (loaders.length > 1) {
+    rows.unshift([{ text: `ALL Loaders (${loaders.length})`, callback_data: 'pick:__ALL__' }]);
+  }
+  return { inline_keyboard: rows };
+}
+
+function buildSlotsKeyboard(slug) {
+  return {
+    inline_keyboard: [
+      [{ text: '1. First .so (Primary)', callback_data: `slot:${slug}:1` }],
+      [{ text: '2. Second .so (Offset)', callback_data: `slot:${slug}:2` }],
+      [{ text: '3. Sock (Socket)', callback_data: `slot:${slug}:sock` }],
+      [{ text: 'Back to Loaders', callback_data: 'apps' }]
+    ]
+  };
+}
+
+async function applySlotValue(slug, slot, value) {
+  const meta = SLOT_META[slot];
+  if (!meta) return;
+  if (slot === '1') {
+    await sql`UPDATE shield_loaders SET so_url = ${value}, updated_at = NOW() WHERE slug = ${slug}`;
+  } else if (slot === '2') {
+    await sql`UPDATE shield_loaders SET so_url2 = ${value}, updated_at = NOW() WHERE slug = ${slug}`;
+  } else if (slot === 'sock') {
+    await sql`UPDATE shield_loaders SET sock_url = ${value}, updated_at = NOW() WHERE slug = ${slug}`;
+  }
+}
+
+app.post('/api/telegram-webhook', async (req, res) => {
+  try {
+    if (!TG_TOKEN) return res.status(503).json({ error: 'Bot not configured' });
+    const hdrSecret = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+    if (!safeEqual(hdrSecret, TG_SECRET)) return res.status(403).json({ error: 'Forbidden' });
+    const u = req.body || {};
+    const origin = `https://${req.get('host')}`;
+
+    if (u.callback_query) {
+      const cq = u.callback_query;
+      const tgId = String(cq.from?.id || '');
+      const chatId = cq.message?.chat?.id;
+      const msgId = cq.message?.message_id;
+      const data = String(cq.data || '');
+      await tgCall('answerCallbackQuery', { callback_query_id: cq.id });
+      const loaders = await getLoadersForTg(tgId);
+
+      if (data === 'apps') {
+        if (!loaders.length) {
+          await tgCall('editMessageText', {
+            chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
+            text: `Your Telegram ID: <code>${tgId}</code>\n\nAbhi koi loader is ID se link nahi hai. Admin ko apni yeh ID bhejein.`
+          });
+          return res.json({ ok: true });
+        }
+        await tgCall('editMessageText', {
+          chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
+          text: `Your Telegram ID: <code>${tgId}</code>\n\nApna loader chunein:`,
+          reply_markup: buildLoadersKeyboard(loaders)
+        });
+        return res.json({ ok: true });
+      }
+
+      if (data.startsWith('pick:')) {
+        const slug = data.slice(5);
+        if (slug !== '__ALL__' && !loaders.some(l => l.slug === slug)) {
+          await tgCall('sendMessage', { chat_id: chatId, text: 'Access denied for this loader.' });
+          return res.json({ ok: true });
+        }
+        const title = slug === '__ALL__' ? `ALL Loaders (${loaders.length})` : slug;
+        await tgCall('editMessageText', {
+          chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
+          text: `Loader: <b>${title}</b>\n\nKaunsa slot update karna hai?`,
+          reply_markup: buildSlotsKeyboard(slug)
+        });
+        return res.json({ ok: true });
+      }
+
+      if (data.startsWith('slot:')) {
+        const parts = data.split(':');
+        const slug = parts[1];
+        const slot = parts[2];
+        if (!SLOT_META[slot] || (slug !== '__ALL__' && !loaders.some(l => l.slug === slug))) {
+          await tgCall('sendMessage', { chat_id: chatId, text: 'Invalid slot selection.' });
+          return res.json({ ok: true });
+        }
+        await sql`
+          INSERT INTO shield_bot_sessions (telegram_id, selected_slug, selected_slot, updated_at)
+          VALUES (${tgId}, ${slug}, ${slot}, NOW())
+          ON CONFLICT (telegram_id) DO UPDATE SET selected_slug=EXCLUDED.selected_slug, selected_slot=EXCLUDED.selected_slot, updated_at=NOW()
+        `;
+        const upTicket = ticket({ k: 'botup', tgId, slug, slot }, 15 * 60 * 1000, SESSION_SECRET);
+        const upUrl = `${origin}/bot-upload?t=${encodeURIComponent(upTicket)}`;
+        const extraSock = slot === 'sock' ? '\nYa seedha <code>https://</code> / <code>wss://</code> link bhej dein.' : '';
+        await tgCall('sendMessage', {
+          chat_id: chatId,
+          parse_mode: 'HTML',
+          text: `Selected: <b>${slug === '__ALL__' ? 'ALL Loaders' : slug}</b> -> <b>${SLOT_META[slot].label}</b>\n\n` +
+                `1. 20 MB tak ki file seedha yahan Telegram me bhejein.\n` +
+                `2. 20-50 MB ki badi file ke liye neeche <b>50MB Direct Upload</b> kholein:${extraSock}`,
+          reply_markup: { inline_keyboard: [[{ text: '50MB Direct B2 Upload', url: upUrl }]] }
+        });
+        return res.json({ ok: true });
+      }
+      return res.json({ ok: true });
+    }
+
+    const msg = u.message;
+    if (!msg || !msg.from) return res.json({ ok: true });
+    const tgId = String(msg.from.id);
+    const chatId = msg.chat.id;
+    const text = String(msg.text || '').trim();
+    const loaders = await getLoadersForTg(tgId);
+
+    if (text === '/start' || text === '/myapps' || text === '/id') {
+      if (!loaders.length) {
+        await tgCall('sendMessage', {
+          chat_id: chatId, parse_mode: 'HTML',
+          text: `Welcome to <b>Featurestic Shield Bot</b>\n\nYour Telegram ID: <code>${tgId}</code>\n\n` +
+                `Abhi is ID se koi loader link nahi hai. Admin ko apni yeh Telegram ID bhejein taki woh aapke loaders link kar sakein.`
+        });
+      } else {
+        await tgCall('sendMessage', {
+          chat_id: chatId, parse_mode: 'HTML',
+          text: `Welcome to <b>Featurestic Shield Bot</b>\nYour Telegram ID: <code>${tgId}</code>\n\nApna loader chunein:`,
+          reply_markup: buildLoadersKeyboard(loaders)
+        });
+      }
+      return res.json({ ok: true });
+    }
+
+    const sessRows = await sql`SELECT selected_slug, selected_slot FROM shield_bot_sessions WHERE telegram_id = ${tgId} LIMIT 1`;
+    const sess = sessRows[0];
+
+    if (msg.document) {
+      if (!sess || !sess.selected_slug || !SLOT_META[sess.selected_slot]) {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'Pehle /start dabakar apna loader aur slot chunein.' });
+        return res.json({ ok: true });
+      }
+      const doc = msg.document;
+      if (doc.file_size > MAX_BOT_UPLOAD_BYTES) {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'File 50 MB limit se badi hai. Max 50 MB allowed hai.' });
+        return res.json({ ok: true });
+      }
+      if (doc.file_size > 20 * 1024 * 1024) {
+        const upTicket = ticket({ k: 'botup', tgId, slug: sess.selected_slug, slot: sess.selected_slot }, 15 * 60 * 1000, SESSION_SECRET);
+        const upUrl = `${origin}/bot-upload?t=${encodeURIComponent(upTicket)}`;
+        await tgCall('sendMessage', {
+          chat_id: chatId, parse_mode: 'HTML',
+          text: `File ${(doc.file_size / (1024 * 1024)).toFixed(1)} MB ki hai (Telegram chat limit 20 MB hai).\nNeeche button se 50 MB Direct B2 Upload karein:`,
+          reply_markup: { inline_keyboard: [[{ text: 'Upload (Max 50MB)', url: upUrl }]] }
+        });
+        return res.json({ ok: true });
+      }
+
+      const targets = sess.selected_slug === '__ALL__'
+        ? loaders
+        : loaders.filter(l => l.slug === sess.selected_slug);
+      if (!targets.length) {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'Aapke paas is loader ka access nahi hai.' });
+        return res.json({ ok: true });
+      }
+
+      const gf = await tgCall('getFile', { file_id: doc.file_id });
+      const filePath = gf?.result?.file_path;
+      if (!filePath) {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'Telegram se file fetch nahi ho saki.' });
+        return res.json({ ok: true });
+      }
+      const dl = await fetch(`https://api.telegram.org/file/bot${TG_TOKEN}/${filePath}`, { signal: AbortSignal.timeout(25000) });
+      if (!dl.ok) {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'File download failed.' });
+        return res.json({ ok: true });
+      }
+      const buf = Buffer.from(await dl.arrayBuffer());
+      const meta = SLOT_META[sess.selected_slot];
+
+      for (const l of targets) {
+        const b2Path = `so/${l.slug}/${meta.file}`;
+        await uploadBufferToB2(b2Path, buf);
+        await applySlotValue(l.slug, sess.selected_slot, `b2://${b2Path}`);
+        await audit(`tg:${tgId}`, 'BOT_SO_UPDATED', `${l.slug}:${sess.selected_slot} (${buf.length}B)`, req);
+      }
+      await tgCall('sendMessage', {
+        chat_id: chatId, parse_mode: 'HTML',
+        text: `Updated <b>${targets.length}</b> loader(s) [<b>${meta.label}</b>] in Private B2 (${(buf.length / 1024).toFixed(1)} KB).\nPurani file auto-delete ho gayi hai.`
+      });
+      return res.json({ ok: true });
+    }
+
+    if (text && sess && sess.selected_slot === 'sock' && /^(https?|wss?):\/\//i.test(text)) {
+      const targets = sess.selected_slug === '__ALL__'
+        ? loaders
+        : loaders.filter(l => l.slug === sess.selected_slug);
+      if (!targets.length) {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'Access denied.' });
+        return res.json({ ok: true });
+      }
+      for (const l of targets) {
+        await applySlotValue(l.slug, 'sock', text.slice(0, 500));
+        await audit(`tg:${tgId}`, 'BOT_SOCK_URL_UPDATED', `${l.slug}:sock`, req);
+      }
+      await tgCall('sendMessage', { chat_id: chatId, text: `Sock URL updated for ${targets.length} loader(s).` });
+      return res.json({ ok: true });
+    }
+
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[tg-webhook]', e);
+    return res.json({ ok: true });
+  }
+});
+
+app.get('/bot-upload', (req, res) => {
+  const t = String(req.query.t || '');
+  const data = readTicket(t, SESSION_SECRET);
+  if (!data || data.k !== 'botup') return res.status(403).send('Upload link expired or invalid. Bot me /start dabayein.');
+  const meta = SLOT_META[data.slot] || SLOT_META['1'];
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Featurestic B2 Upload</title>
+<style>body{font-family:system-ui,sans-serif;background:#0b1020;color:#eef2ff;padding:24px;max-width:480px;margin:auto}
+.card{background:#151c33;border:1px solid #263156;border-radius:14px;padding:20px}
+button{background:#4f46e5;color:#fff;border:0;border-radius:10px;padding:12px 18px;font-size:16px;width:100%;cursor:pointer;margin-top:12px}
+input[type=file]{width:100%;margin:12px 0;color:#cbd5e1}
+.st{margin-top:14px;font-size:14px;color:#93c5fd;word-break:break-word}</style></head>
+<body><div class="card"><h2>Private B2 Upload (Max 50 MB)</h2>
+<p>Loader: <b>${data.slug === '__ALL__' ? 'ALL Loaders' : data.slug}</b><br>Slot: <b>${meta.label}</b></p>
+<input id="f" type="file" /><button id="btn">Upload to Private B2</button><div id="st" class="st"></div></div>
+<script>
+const ticket=${JSON.stringify(t)};
+document.getElementById('btn').onclick=async()=>{
+  const file=document.getElementById('f').files[0];
+  const st=document.getElementById('st');
+  if(!file){st.textContent='Pehle file select karein.';return;}
+  if(file.size>52428800){st.textContent='Max 50 MB allowed hai.';return;}
+  try{
+    st.textContent='Preparing B2 upload...';
+    const r1=await fetch('/api/bot-upload/init',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket})});
+    const d1=await r1.json();
+    if(!r1.ok)throw new Error(d1.error||'Init failed');
+    const buf=await file.arrayBuffer();
+    const hashBuf=await crypto.subtle.digest('SHA-1',buf);
+    const sha1=Array.from(new Uint8Array(hashBuf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+    const uploaded=[];
+    for(let i=0;i<d1.targets.length;i++){
+      const tgt=d1.targets[i];
+      st.textContent='Uploading ('+(i+1)+'/'+d1.targets.length+'): '+tgt.slug+'...';
+      const up=await fetch(tgt.uploadUrl,{method:'POST',headers:{'Authorization':tgt.uploadToken,'X-Bz-File-Name':encodeURIComponent(tgt.fileName),'Content-Type':'application/octet-stream','X-Bz-Content-Sha1':sha1},body:buf});
+      if(!up.ok)throw new Error('B2 upload failed ('+up.status+')');
+      const uJson=await up.json();
+      uploaded.push({slug:tgt.slug,fileName:tgt.fileName,fileId:uJson.fileId});
+    }
+    st.textContent='Saving & cleaning old version...';
+    const r2=await fetch('/api/bot-upload/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket,uploaded,size:file.size})});
+    const d2=await r2.json();
+    if(!r2.ok)throw new Error(d2.error||'Confirm failed');
+    st.textContent='Done! '+uploaded.length+' loader(s) updated in Private B2.';
+  }catch(e){st.textContent='Error: '+e.message;}
+};
+</script></body></html>`);
+});
+
+app.post('/api/bot-upload/init', async (req, res) => {
+  try {
+    const data = readTicket(String(req.body?.ticket || ''), SESSION_SECRET);
+    if (!data || data.k !== 'botup' || !SLOT_META[data.slot]) return res.status(403).json({ error: 'Invalid or expired ticket' });
+    const loaders = await getLoadersForTg(data.tgId);
+    const targets = data.slug === '__ALL__' ? loaders : loaders.filter(l => l.slug === data.slug);
+    if (!targets.length) return res.status(403).json({ error: 'No loader access' });
+    const bucketId = process.env.B2_BUCKET_ID;
+    const auth = await ensureB2Auth();
+    if (!bucketId || !auth) return res.status(502).json({ error: 'B2 auth failed' });
+    const meta = SLOT_META[data.slot];
+    const out = [];
+    for (const l of targets) {
+      const uRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_get_upload_url`, {
+        method: 'POST',
+        headers: { Authorization: auth.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bucketId }),
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!uRes.ok) return res.status(502).json({ error: 'B2 upload URL failed' });
+      const u = await uRes.json();
+      out.push({ slug: l.slug, fileName: `so/${l.slug}/${meta.file}`, uploadUrl: u.uploadUrl, uploadToken: u.authorizationToken });
+    }
+    res.json({ ok: true, targets: out });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/bot-upload/confirm', async (req, res) => {
+  try {
+    const data = readTicket(String(req.body?.ticket || ''), SESSION_SECRET);
+    if (!data || data.k !== 'botup' || !SLOT_META[data.slot]) return res.status(403).json({ error: 'Invalid or expired ticket' });
+    const uploaded = Array.isArray(req.body?.uploaded) ? req.body.uploaded : [];
+    const loaders = await getLoadersForTg(data.tgId);
+    const allowed = new Set(loaders.map(l => l.slug));
+    const bucketId = process.env.B2_BUCKET_ID;
+    const auth = await ensureB2Auth();
+    const meta = SLOT_META[data.slot];
+    for (const item of uploaded) {
+      if (!allowed.has(item.slug)) continue;
+      await applySlotValue(item.slug, data.slot, `b2://${item.fileName}`);
+      await audit(`tg:${data.tgId}`, 'BOT_50MB_UPDATED', `${item.slug}:${data.slot}`, req);
+      if (auth && bucketId) {
+        const listRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_list_file_versions`, {
+          method: 'POST',
+          headers: { Authorization: auth.token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bucketId, prefix: item.fileName, maxFileCount: 50 })
+        }).catch(() => null);
+        if (listRes && listRes.ok) {
+          const ld = await listRes.json();
+          for (const f of (ld.files || [])) {
+            if (f.fileName === item.fileName && f.fileId !== item.fileId) {
+              await fetch(`${auth.apiUrl}/b2api/v2/b2_delete_file_version`, {
+                method: 'POST',
+                headers: { Authorization: auth.token, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ fileName: f.fileName, fileId: f.fileId })
+              }).catch(() => {});
+            }
+          }
+        }
+      }
+    }
+    await tgCall('sendMessage', {
+      chat_id: Number(data.tgId), parse_mode: 'HTML',
+      text: `50MB Direct Upload complete! Updated <b>${uploaded.length}</b> loader(s) [<b>${meta.label}</b>] in Private B2.`
+    }).catch(() => {});
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.get('*', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
