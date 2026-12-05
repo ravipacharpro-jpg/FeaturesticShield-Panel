@@ -520,20 +520,6 @@ app.get('/api/so/:slug', async (req, res) => {
         signal: AbortSignal.timeout(20000)
       });
       if (!upstream.ok) return res.status(502).json({ error: 'upstream error' });
-      const len = Number(upstream.headers.get('content-length') || 0);
-      if (len > 4000000 && process.env.B2_BUCKET_ID) {
-        try { upstream.body?.cancel(); } catch (_) {}
-        const daRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_get_download_authorization`, {
-          method: 'POST',
-          headers: { Authorization: auth.token, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ bucketId: process.env.B2_BUCKET_ID, fileNamePrefix: rawPath, validDurationInSeconds: 60 }),
-          signal: AbortSignal.timeout(6000)
-        });
-        if (daRes.ok) {
-          const da = await daRes.json();
-          return res.redirect(302, `${directUrl}?Authorization=${encodeURIComponent(da.authorizationToken)}`);
-        }
-      }
     } else if (/^https:\/\//i.test(target)) {
       upstream = await fetch(target, {
         cache: 'no-store',
