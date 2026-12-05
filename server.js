@@ -426,8 +426,8 @@ app.get('/api/so/:slug', async (req, res) => {
       res.setHeader('Content-Disposition', `attachment; filename="${l.slug}.so"`);
       return res.send(Buffer.from(await upstream.arrayBuffer()));
     }
-    // Upstream R2/CDN unavailable -> serve bundled fallback payload.
-    const fallback = path.join(__dirname, 'plugins', 'libRDXLOADER01.so');
+    // Upstream R2/CDN unavailable -> serve the loader-specific bundled payload.
+    const fallback = path.join(__dirname, 'plugins', `${req.params.slug}.so`);
     if (!fs.existsSync(fallback)) return res.status(502).json({ error: 'upstream error' });
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.setHeader('Content-Type', 'application/octet-stream');
@@ -435,7 +435,7 @@ app.get('/api/so/:slug', async (req, res) => {
     return res.send(fs.readFileSync(fallback));
   } catch (_) {
     // Network error -> bundled fallback too.
-    const fallback = path.join(__dirname, 'plugins', 'libRDXLOADER01.so');
+    const fallback = path.join(__dirname, 'plugins', `${req.params.slug}.so`);
     if (!fs.existsSync(fallback)) return res.status(502).json({ error: 'proxy fetch failed' });
     res.setHeader('Content-Type', 'application/octet-stream');
     return res.send(fs.readFileSync(fallback));
