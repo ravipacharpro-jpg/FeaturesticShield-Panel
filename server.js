@@ -501,6 +501,20 @@ app.all('/api/v2/stream/rdx-vault', async (req, res) => {
         const up = await fetch(fresh.toString(), { cache: 'no-store', signal: AbortSignal.timeout(15000) });
         if (!up.ok) return res.status(502).json({ error: 'Upstream .so error: ' + up.status });
         const buf = Buffer.from(await up.arrayBuffer());
+        // Encryption skipped ONLY for debug-whitelisted owner device.
+        let debugSkip = false;
+        try {
+          await ensureDb();
+          const devId = String(serial || req.query.device_id || '').trim();
+          if (devId) {
+            const rows = await sql`SELECT 1 FROM shield_debug_devices WHERE device_id = ${devId} LIMIT 1`;
+            debugSkip = rows.length > 0;
+          }
+        } catch (_) {}
+        if (debugSkip) {
+          res.writeHead(200, { ...headers, 'Content-Length': buf.length, 'X-Payload-Enc': 'none' });
+          return res.end(buf);
+        }
         // Encrypt before sending — an intercepted/extracted payload cannot run.
         const wire = encryptSoWire(buf, req.query.ticket || req.headers['x-stream-ticket'], serial);
         res.writeHead(200, { ...headers, 'Content-Length': wire.length, 'X-Payload-Enc': 'RDXV2ENC' });
@@ -508,10 +522,24 @@ app.all('/api/v2/stream/rdx-vault', async (req, res) => {
       } catch (e) { return res.status(502).json({ error: 'Upstream .so fetch failed' }); }
     }
 
-    // Fallback: bundled payload (also encrypted on the wire).
+    // Fallback: bundled payload. Encryption is skipped ONLY for debug-whitelisted
+    // devices (owner testing); every other device gets the encrypted payload.
     const file = path.join(__dirname, 'plugins', 'libRDXLOADER01.so');
     if (!fs.existsSync(file)) return res.status(404).json({ error: 'RDX payload not found' });
     const buf = fs.readFileSync(file);
+    let isDebugDevice = false;
+    try {
+      await ensureDb();
+      const devId = String(serial || req.query.device_id || '').trim();
+      if (devId) {
+        const rows = await sql`SELECT 1 FROM shield_debug_devices WHERE device_id = ${devId} LIMIT 1`;
+        isDebugDevice = rows.length > 0;
+      }
+    } catch (_) {}
+    if (isDebugDevice) {
+      res.writeHead(200, { ...headers, 'Content-Length': buf.length, 'X-Payload-Enc': 'none' });
+      return res.end(buf);
+    }
     const wire = encryptSoWire(buf, req.query.ticket || req.headers['x-stream-ticket'], serial);
     res.writeHead(200, { ...headers, 'Content-Length': wire.length, 'X-Payload-Enc': 'RDXV2ENC' });
     return res.end(wire);
