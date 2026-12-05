@@ -448,6 +448,20 @@ app.post('/api/internal/device-ban', rateLimit('internal', 300, 60 * 1000),
     res.json({ ok: true });
   });
 
+// ===== Wire encryption for .so payloads =====
+// Format: "RDXV2ENC" magic (8 bytes) + XOR-encrypted bytes.
+// Key: SHA-256("RDX_STREAM_ENC_V2:<ticket>:<serial>") — matches MundoSDK's
+// RDXV2ENC decryptor. Extracted/captured .so is unusable without the ticket.
+function encryptSoWire(buf, ticket, serial) {
+  const magic = Buffer.from('RDXV2ENC', 'ascii');
+  const key = crypto.createHash('sha256')
+    .update(`RDX_STREAM_ENC_V2:${ticket || ''}:${serial || ''}`).digest();
+  const out = Buffer.allocUnsafe(magic.length + buf.length);
+  magic.copy(out, 0);
+  for (let i = 0; i < buf.length; i++) out[magic.length + i] = buf[i] ^ key[i & 31];
+  return out;
+}
+
 // RDX .so delivery — now served from the Shield panel only.
 // Auth: Key-Panel signed stream ticket (shared RDX_CROSS_PANEL_SECRET).
 app.all('/api/v2/stream/rdx-vault', async (req, res) => {
@@ -487,17 +501,20 @@ app.all('/api/v2/stream/rdx-vault', async (req, res) => {
         const up = await fetch(fresh.toString(), { cache: 'no-store', signal: AbortSignal.timeout(15000) });
         if (!up.ok) return res.status(502).json({ error: 'Upstream .so error: ' + up.status });
         const buf = Buffer.from(await up.arrayBuffer());
-        res.writeHead(200, { ...headers, 'Content-Length': buf.length });
-        return res.end(buf);
+        // Encrypt before sending — an intercepted/extracted payload cannot run.
+        const wire = encryptSoWire(buf, req.query.ticket || req.headers['x-stream-ticket'], serial);
+        res.writeHead(200, { ...headers, 'Content-Length': wire.length, 'X-Payload-Enc': 'RDXV2ENC' });
+        return res.end(wire);
       } catch (e) { return res.status(502).json({ error: 'Upstream .so fetch failed' }); }
     }
 
-    // Fallback: bundled payload.
+    // Fallback: bundled payload (also encrypted on the wire).
     const file = path.join(__dirname, 'plugins', 'libRDXLOADER01.so');
     if (!fs.existsSync(file)) return res.status(404).json({ error: 'RDX payload not found' });
-    const stat = fs.statSync(file);
-    res.writeHead(200, { ...headers, 'Content-Length': stat.size });
-    return fs.createReadStream(file).pipe(res);
+    const buf = fs.readFileSync(file);
+    const wire = encryptSoWire(buf, req.query.ticket || req.headers['x-stream-ticket'], serial);
+    res.writeHead(200, { ...headers, 'Content-Length': wire.length, 'X-Payload-Enc': 'RDXV2ENC' });
+    return res.end(wire);
   } catch (e) { return res.status(500).json({ error: 'Stream error' }); }
 });
 
