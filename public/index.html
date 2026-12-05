@@ -6,14 +6,15 @@
 <title>FeaturesticShield — Runtime Console</title>
 <style>
   :root {
-    --bg:#080B14; --surface:#101625; --card:#141C2E; --elev:#1A2438;
-    --border:rgba(140,170,220,.14); --text:#EAF0FF; --text2:#B9C6E0; --muted:#8493B2;
-    --accent:#A855F7; --accent2:#C084FC; --cyan:#22D3EE; --green:#34D399; --red:#FB7185; --amber:#FBBF24;
-    --r:16px; --rs:11px; --ease:cubic-bezier(.22,1,.36,1);
+    /* Premium obsidian + orchid palette */
+    --bg:#06070D; --surface:#0D1018; --card:#121622; --elev:#1A1F2E;
+    --border:rgba(160,140,255,.16); --text:#F4F5FB; --text2:#C4C9DE; --muted:#8C92AE;
+    --accent:#9D6BFF; --accent2:#C6A6FF; --cyan:#4DD8E8; --green:#3EE6A8; --red:#FF6B8A; --amber:#FFC857;
+    --r:18px; --rs:12px; --ease:cubic-bezier(.22,1,.36,1);
   }
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
   body{background:var(--bg);color:var(--text);font:14px/1.5 Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;min-height:100vh;overflow-x:hidden;-webkit-font-smoothing:antialiased}
-  body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(800px 380px at 10% -5%,rgba(168,85,247,.16),transparent 65%),radial-gradient(600px 340px at 100% 0%,rgba(34,211,238,.09),transparent 65%)}
+  body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(900px 460px at 8% -8%,rgba(157,107,255,.20),transparent 62%),radial-gradient(700px 380px at 100% -4%,rgba(77,216,232,.11),transparent 60%),radial-gradient(600px 500px at 50% 110%,rgba(157,107,255,.07),transparent 70%)}
   button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none}
   .hidden{display:none!important}.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
   .wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
@@ -36,13 +37,13 @@
   .shell{display:flex;min-height:100vh}
   .sidebar{position:fixed;inset:0 auto 0 0;width:240px;background:var(--surface);border-right:1px solid var(--border);padding:18px 12px;display:flex;flex-direction:column;z-index:30;transition:transform .26s var(--ease)}
   .logo{display:flex;align-items:center;gap:10px;padding:6px 8px 18px;border-bottom:1px solid var(--border);margin-bottom:12px}
-  .logo i{display:flex;width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#6D28D9);align-items:center;justify-content:center;font-style:normal;font-weight:800;box-shadow:0 5px 16px rgba(168,85,247,.3)}
+  .logo i{display:flex;width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,var(--accent),#6D28D9);align-items:center;justify-content:center;color:#fff;box-shadow:0 6px 20px rgba(157,107,255,.38),inset 0 1px 0 rgba(255,255,255,.25)}
   .logo strong{display:block;font-size:14px}.logo span{font-size:10px;color:var(--accent2);letter-spacing:.08em;text-transform:uppercase}
   .nav{display:flex;flex-direction:column;gap:4px}
   .nav-section{font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--text-4);padding:12px 12px 4px}
   .nav button{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--rs);color:var(--muted);font-weight:600;font-size:13px;text-align:left;transition:background .15s,color .15s}
   .nav button:hover{background:var(--card);color:var(--text)}
-  .nav button.active{background:rgba(168,85,247,.16);color:var(--accent2)}
+  .nav button.active{background:linear-gradient(90deg,rgba(157,107,255,.22),rgba(157,107,255,.06));color:var(--accent2);box-shadow:inset 0 0 0 1px rgba(198,166,255,.16)}
   .nav button::before{content:'';width:3px;height:18px;border-radius:3px;background:var(--accent);opacity:0;transition:opacity .2s}
   .nav button.active::before{opacity:1}
   .spacer{flex:1}.foot{padding:12px 8px;border-top:1px solid var(--border);font-size:12px;color:var(--muted)}
@@ -52,12 +53,12 @@
   .menu{display:none;padding:7px;border:1px solid var(--border);border-radius:9px}
   .content{padding:20px;max-width:1240px;width:100%;margin:0 auto}
   .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
-  .kpi{background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:16px;animation:in .35s var(--ease) both;transition:transform .15s var(--ease),border-color .15s}
-  .kpi:hover{transform:translateY(-2px);border-color:rgba(192,132,252,.4)}
+  .kpi{background:linear-gradient(145deg,rgba(157,107,255,.10),transparent 60%),var(--card);border:1px solid var(--border);border-radius:var(--r);padding:16px;animation:in .35s var(--ease) both;transition:transform .15s var(--ease),border-color .15s,box-shadow .15s;box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+  .kpi:hover{transform:translateY(-3px);border-color:rgba(198,166,255,.5);box-shadow:0 14px 30px rgba(157,107,255,.14)}
   .kpi:nth-child(2){animation-delay:.04s}.kpi:nth-child(3){animation-delay:.08s}.kpi:nth-child(4){animation-delay:.12s}
   .kpi span{font-size:10px;font-weight:800;letter-spacing:.09em;color:var(--muted);text-transform:uppercase}
   .kpi b{display:block;font-size:26px;margin-top:5px;background:linear-gradient(135deg,var(--text),var(--accent2));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
-  .card{background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:18px;margin-bottom:16px;animation:in .32s var(--ease) both;position:relative;overflow:hidden}
+  .card{background:linear-gradient(150deg,rgba(255,255,255,.025),transparent 45%),var(--card);border:1px solid var(--border);border-radius:var(--r);padding:18px;margin-bottom:16px;animation:in .32s var(--ease) both;position:relative;overflow:hidden;box-shadow:0 10px 32px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.04)}
   .card h2{font-size:15px;font-weight:800;margin-bottom:3px}.card .sub{font-size:12px;color:var(--muted);margin-bottom:16px}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
   .tw{overflow-x:auto;border:1px solid var(--border);border-radius:var(--rs)}
@@ -136,7 +137,48 @@
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
     }
+    /* ===== Icon system (SVG, no emoji) ===== */
+    .ico{width:16px;height:16px;flex-shrink:0;display:inline-block;vertical-align:middle}
+    .ico-lg{width:20px;height:20px}
+    .nav button .ico{opacity:.85}
+    .icon-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px}
+    .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 0}
+    /* Global filter controls - dark theme (not the white login style) */
+    .input,.select{background:var(--card);border:1px solid var(--border);border-radius:var(--rs);color:var(--text);padding:8px 11px;font-size:12px;outline:none;transition:border-color .15s}
+    .input::placeholder{color:var(--muted)}
+    .input:focus,.select:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(168,85,247,.15)}
+    .select{cursor:pointer;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238493B2' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;padding-right:30px}
+    .select option{background:var(--card);color:var(--text)}
+    .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+    .section-head .row{margin:0}
+    .card-head-icon{display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:9px;background:rgba(168,85,247,.14);border:1px solid rgba(192,132,252,.25);color:var(--accent2)}
+    .top-title{display:flex;align-items:center;gap:10px}
 </style>
+<!-- SVG icon sprite: referenced via <use href="#i-name"> -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m21 8-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></symbol>
+    <symbol id="i-device" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6M3 12a9 9 0 0 1 15-6.7L21 8M3 22v-6h6M21 12a9 9 0 0 1-15 6.7L3 16"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-eye-slash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10 10 0 0 1 12 20c-7 0-11-8-11-8a18 18 0 0 1 5-6M9.9 4.2A10 10 0 0 1 12 4c7 0 11 8 11 8a18 18 0 0 1-2 3M9.9 9.9a3 3 0 0 0 4.2 4.2M1 1l22 22"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8-8M17 5l2 2M15 7l2 2"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21h-4v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3v-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.5V3h4v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.5 1H21v4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  </defs>
+</svg>
 </head>
 <body>
 <div id="loginView" class="wrap">
@@ -157,20 +199,20 @@
       <div class="logo"><i>FX</i><div><strong>FEATURESTIC</strong><span>Shield Console</span></div></div>
       <nav class="nav">
         <div class="nav-section">Operations</div>
-        <button class="active" data-tab="overview">Overview</button>
-        <button data-tab="loaders">Loaders</button>
+        <button class="active" data-tab="overview"><svg class="ico"><use href="#i-grid"/></svg> Overview</button>
+        <button data-tab="loaders"><svg class="ico"><use href="#i-box"/></svg> Loaders</button>
         <div class="nav-section">Security</div>
-        <button data-tab="devices">Debug Devices</button>
+        <button data-tab="devices"><svg class="ico"><use href="#i-device"/></svg> Debug Devices</button>
         <div class="nav-section">Monitoring</div>
-        <button data-tab="logs">Live Logs</button>
-        <button data-tab="audit">Audit Trail</button>
+        <button data-tab="logs"><svg class="ico"><use href="#i-activity"/></svg> Live Logs</button>
+        <button data-tab="audit"><svg class="ico"><use href="#i-list"/></svg> Audit Trail</button>
       </nav>
     </div>
     <div><div class="spacer"></div><div class="foot">Signed session · 12h</div>
       <button class="btn sec sm" style="width:100%;margin-top:8px" id="logoutBtn">Sign Out</button></div>
   </aside>
   <div class="main">
-    <header class="top"><div class="row"><button class="menu" id="menuBtn">☰</button><div><strong id="crumb">Overview</strong><small>Runtime shield administration</small></div></div><span class="badge"><span class="dot"></span> ONLINE</span></header>
+    <header class="top"><div class="top-title"><button class="menu" id="menuBtn" aria-label="Menu"><svg class="ico ico-lg"><use href="#i-menu"/></svg></button><div><strong id="crumb">Overview</strong><small>Runtime shield administration</small></div></div><span class="badge"><span class="dot"></span> ONLINE</span></header>
     <main class="content">
       <section class="kpis" data-pane="overview">
         <div class="kpi"><span>Active Loaders</span><b id="sLoaders">0</b></div>
@@ -180,35 +222,43 @@
       </section>
 
       <section data-pane="overview" class="card premium-card">
-        <div class="row" style="justify-content:space-between"><div><h2>Recent Telemetry</h2><div class="sub">Latest tagged events from loaders &amp; SDK</div></div><button class="btn sec sm" id="goLogsBtn">View All Logs</button></div>
-        <div class="log" id="recentLogsBody" style="max-height:230px"></div>
+        <div class="section-head"><div class="row">
+          <span class="card-head-icon"><svg class="ico"><use href="#i-activity"/></svg></span>
+          <div><h2>Live Activity</h2><div class="sub">Telemetry on the <b>Live Logs</b> tab · one place, no duplicates</div></div>
+        </div><button class="btn sec sm icon-btn" id="goLogsBtn"><svg class="ico"><use href="#i-list"/></svg> Open Logs</button></div>
+        <div class="grid" style="gap:10px">
+          <div class="kpi" style="margin:0"><span>SHIELD LOGS</span><b id="ovLogs">0</b></div>
+          <div class="kpi" style="margin:0"><span>CRACK / TAMPER</span><b id="ovCrack">0</b></div>
+          <div class="kpi" style="margin:0"><span>.SO CRASHES</span><b id="ovSo">0</b></div>
+          <div class="kpi" style="margin:0"><span>BUG / ISSUES</span><b id="ovBug">0</b></div>
+        </div>
       </section>
 
       <section data-pane="loaders" class="card">
-        <h2>Add / Update Loader</h2><div class="sub">Slug <b>rdx-loader</b> = RDX payload • .so &amp; Socket files are managed via <b>@FeaturesticInjectorbot</b> (Private B2)</div>
-        <div class="grid">
-          <div class="field"><label>Slug</label><input id="f-slug" type="text" /></div>
-          <div class="field"><label>Loader Name</label><input id="f-name" type="text" /></div>
-          <div class="field"><label>Package Name</label><input id="f-pkg" type="text" /></div>
-          <div class="field"><label>SDK Key</label><input id="f-sdk" type="text" /></div>
-          <div class="field"><label>Login Panel URL</label><input id="f-login" type="text" /></div>
-          <div class="field"><label>Owner Telegram ID(s)</label><input id="f-tg" type="text" placeholder="e.g. 123456789" /></div>
+        <h2>Configure Loader</h2><div class="sub">Define a loader with its package and credentials. Native payloads are delivered through signed, short-lived links.</div>
+        <div class="grid" style="gap:10px">
+          <input id="f-slug" type="hidden" />
+          <div class="field" style="margin:0"><label>Display Name</label><input id="f-name" type="text" placeholder="e.g. Production Loader" /></div>
+          <div class="field" style="margin:0"><label>Application Package</label><input id="f-pkg" type="text" placeholder="com.example.loader" /></div>
+          <div class="field" style="margin:0"><label>SDK Key</label><input id="f-sdk" type="text" placeholder="LICENSE-KEY" /></div>
+          <div class="field" style="margin:0"><label>Login Panel URL</label><input id="f-login" type="text" placeholder="https://featurestic-key-panel.vercel.app/connect" /></div>
+          <div class="field" style="margin:0"><label>Bot User ID</label><input id="f-tg" type="text" placeholder="8825426992" /></div>
         </div>
-        <div class="row" style="margin:14px 0">
-          <label class="row" style="text-transform:none;letter-spacing:0"><input id="f-tamper" type="checkbox" checked /> Block on tamper</label>
-          <label class="row" style="text-transform:none;letter-spacing:0"><input id="f-watch" type="checkbox" checked /> Watchdog</label>
+        <div class="row" style="margin:12px 0;gap:16px">
+          <label class="row" style="text-transform:none;letter-spacing:0;font-size:12px"><input id="f-tamper" type="checkbox" checked /> Block on tamper</label>
+          <label class="row" style="text-transform:none;letter-spacing:0;font-size:12px"><input id="f-watch" type="checkbox" checked /> Watchdog</label>
         </div>
-        <button class="btn" id="saveLoader">Save Loader</button>
+        <button class="btn icon-btn" id="saveLoader"><svg class="ico"><use href="#i-check"/></svg> Save Loader</button>
       </section>
 
       <section data-pane="loaders" class="card">
         <h2>Configured Loaders</h2><div class="sub">Downloads served only via signed tickets</div>
-        <div class="tw"><table><thead><tr><th>Loader</th><th>Package</th><th>SDK Key</th><th>Owner TG</th><th>Tamper Guard</th><th>Actions</th></tr></thead><tbody id="loadersBody"></tbody></table></div>
+        <div class="tw"><table><thead><tr><th>Loader Name</th><th>Package</th><th>SDK Key</th><th>Bot User ID</th><th>Tamper Guard</th><th>Actions</th></tr></thead><tbody id="loadersBody"></tbody></table></div>
       </section>
 
       <section data-pane="devices" class="card">
         <h2>Debug Device Whitelist</h2><div class="sub">Whitelist + signed ticket required to unlock a device</div>
-        <div class="row" style="margin-bottom:12px"><input id="devLoader" type="text" placeholder="loader slug (rdx)" value="rdx" style="max-width:140px" /><input id="devId" type="text" placeholder="Device ID" style="flex:1;min-width:200px" /><button class="btn" id="addDev">Unlock Device</button></div>
+        <div class="row" style="margin-bottom:12px"><input id="devLoader" class="input" type="text" placeholder="Loader identifier" value="" style="max-width:180px" /><input id="devId" class="input" type="text" placeholder="Device ID" style="flex:1;min-width:200px" /><button class="btn icon-btn" id="addDev"><svg class="ico"><use href="#i-check"/></svg> Unlock Device</button></div>
         <div id="devicesBody"></div>
       </section>
 
@@ -216,11 +266,21 @@
         <div class="row" style="justify-content:space-between">
           <div><h2>Live Telemetry Logs</h2><div class="sub">Loader start → end, SDK &amp; native events • archived to B2</div></div>
           <div class="row" style="margin:0">
+            <select id="logCategoryFilter" class="select" style="width:auto;padding:7px 10px;font-size:12px">
+              <option value="">All SDKs</option>
+              <option value="mundo">Mundo SDK</option>
+              <option value="box">FeaturesticBox SDK</option>
+              <option value="loader">Loader</option>
+              <option value="shield">Shield SDK</option>
+              <option value="sdk">Other SDK</option>
+            </select>
+            <input id="logLoaderPkgFilter" class="input" style="width:auto;max-width:160px;padding:7px 10px;font-size:12px" placeholder="loader package" />
             <input id="logLoaderFilter" class="input" style="width:auto;max-width:120px;padding:7px 10px;font-size:12px" placeholder="loader slug" />
             <input id="logSearchFilter" class="input" style="width:auto;max-width:150px;padding:7px 10px;font-size:12px" placeholder="search keyword" />
             <select id="logTagFilter" class="select" style="width:auto;padding:7px 10px;font-size:12px">
               <option value="">All Tags</option>
-              <option value="cracking">Cracking / Tamper</option>
+              <option value="crack/tamper">Crack / Tamper</option>
+              <option value="bug/issue">Bug / Issue</option>
               <option value="so crash">.so Crash</option>
               <option value="sdk crash">SDK Crash</option>
               <option value="loader crash">Loader Crash</option>
@@ -296,7 +356,12 @@ function editLoader(slug){
 }
 async function saveLoader(){
   const g=id=>document.getElementById(id).value.trim();
-  const b={slug:g('f-slug'),name:g('f-name'),packageName:g('f-pkg'),sdkKey:g('f-sdk'),loginPanelUrl:g('f-login'),ownerTelegramId:g('f-tg'),blockOnTamper:document.getElementById('f-tamper').checked,enableWatchdog:document.getElementById('f-watch').checked};
+  const pkg=g('f-pkg');
+  // Slug is an internal ID derived from the package name (hidden from UI).
+  // Keep existing slug when editing; auto-generate for new loaders.
+  let slug=g('f-slug');
+  if(!slug && pkg) slug=pkg.split('.').filter(Boolean).slice(-2).join('-').toLowerCase().replace(/[^a-z0-9_-]/g,'')||'loader';
+  const b={slug:slug,name:g('f-name')||slug,packageName:pkg,sdkKey:g('f-sdk'),loginPanelUrl:g('f-login'),ownerTelegramId:g('f-tg'),blockOnTamper:document.getElementById('f-tamper').checked,enableWatchdog:document.getElementById('f-watch').checked};
   try{await api('/api/loaders',{method:'POST',body:JSON.stringify(b)});toast('Loader saved');await boot()}
   catch(e){toast(e.message)}
 }
@@ -305,21 +370,30 @@ async function soTicket(slug){
   catch(e){toast(e.message)}
 }
 function renderDevices(list){
-  document.getElementById('devicesBody').innerHTML=list.length?list.map(d=>`<div class="row" style="justify-content:space-between;padding:9px 0;border-top:1px solid var(--border)"><span><span class="tag-badge tag-sdk" style="margin-right:8px">${esc(d.loader_slug||'rdx')}</span><span class="mono">${esc(d.device_id)}</span></span><button class="btn dgr sm" data-ddev="${esc(d.loader_slug||'rdx')}|${esc(d.device_id)}">Remove</button></div>`).join(''):'<div style="color:var(--muted);font-size:13px">No debug devices.</div>';
+  document.getElementById('devicesBody').innerHTML=list.length?list.map(d=>`<div class="row" style="justify-content:space-between;padding:9px 0;border-top:1px solid var(--border)"><span><span class="tag-badge tag-sdk" style="margin-right:8px">${esc(d.loader_slug||'default')}</span><span class="mono">${esc(d.device_id)}</span></span><button class="btn dgr sm" data-ddev="${esc(d.loader_slug||'default')}|${esc(d.device_id)}">Remove</button></div>`).join(''):'<div style="color:var(--muted);font-size:13px">No debug devices.</div>';
 }
 let _logsCache = [];
 function tagClass(tag){
   if(tag==='so crash')return 'tag-so';
   if(tag==='sdk crash')return 'tag-sdk';
   if(tag==='loader crash')return 'tag-loader';
+  if(tag==='crack/tamper')return 'tag-so';
+  if(tag==='bug/issue')return 'tag-sdk';
+  return 'tag-info';
+}
+function categoryClass(cat){
+  if(cat==='mundo')return 'tag-sdk';
+  if(cat==='box')return 'tag-so';
+  if(cat==='loader')return 'tag-loader';
   return 'tag-info';
 }
 function logRow(l, compact){
   return `<div class="log-row">
     <div class="log-main">
       <div class="log-meta">
+        <span class="tag-badge ${categoryClass(l.category)}">${esc(l.category||'sdk')}</span>
         <span class="tag-badge ${tagClass(l.tag)}">${esc(l.tag||'info')}</span>
-        <span class="tag-badge tag-loader">${esc(l.loaderSlug||'rdx')}</span>
+        <span class="tag-badge tag-loader">${esc(l.loaderPkg||l.loaderSlug||'default')}</span>
         <strong style="color:var(--accent2);font-size:11px">[${esc(l.level||'INFO')}]</strong>
         <span style="font-size:11px;color:var(--text2)">${esc(l.pkg||'-')}</span>
         <span style="font-size:10px;color:var(--muted)">${esc(l.ts||'')}</span>
@@ -341,15 +415,23 @@ function downloadLog(id){
 async function loadLogs(){
   const tag=(document.getElementById('logTagFilter')?.value||'').trim();
   const loaderSlug=(document.getElementById('logLoaderFilter')?.value||'').trim().toLowerCase();
+  const category=(document.getElementById('logCategoryFilter')?.value||'').trim().toLowerCase();
+  const loaderPkg=(document.getElementById('logLoaderPkgFilter')?.value||'').trim();
   const q=(document.getElementById('logSearchFilter')?.value||'').trim();
-  const qs=[tag?'tag='+encodeURIComponent(tag):'',loaderSlug?'loaderSlug='+encodeURIComponent(loaderSlug):'',q?'q='+encodeURIComponent(q):''].filter(Boolean).join('&');
+  const qs=[tag?'tag='+encodeURIComponent(tag):'',loaderSlug?'loaderSlug='+encodeURIComponent(loaderSlug):'',
+    category?'category='+encodeURIComponent(category):'', loaderPkg?'loaderPkg='+encodeURIComponent(loaderPkg):'',
+    q?'q='+encodeURIComponent(q):''].filter(Boolean).join('&');
   try{
     const d=await api('/api/logs'+(qs?'?'+qs:''));
     _logsCache=d.logs||[];
     const el=document.getElementById('logsBody');
     if(el)el.innerHTML=_logsCache.length?_logsCache.map(l=>logRow(l,false)).join(''):'<div style="color:var(--muted)">No logs for this tag.</div>';
-    const recent=document.getElementById('recentLogsBody');
-    if(recent)recent.innerHTML=_logsCache.length?_logsCache.slice(0,5).map(l=>logRow(l,true)).join(''):'<div style="color:var(--muted)">No logs yet.</div>';
+    // Overview stats (no duplicate log list - logs live only on the Live Logs tab)
+    const setStat=(id,val)=>{const el=document.getElementById(id);if(el)el.textContent=val;};
+    setStat('ovLogs', _logsCache.length);
+    setStat('ovCrack', _logsCache.filter(l=>l.tag==='crack/tamper').length);
+    setStat('ovSo', _logsCache.filter(l=>l.tag==='so crash').length);
+    setStat('ovBug', _logsCache.filter(l=>l.tag==='bug/issue').length);
   }catch(e){toast(e.message)}
 }
 function applyTab(tab, btn){
@@ -384,7 +466,7 @@ document.getElementById('logSearchFilter').addEventListener('input',loadLogs);
 document.getElementById('goLogsBtn').addEventListener('click',()=>applyTab('logs'));
 document.getElementById('addDev').addEventListener('click',async()=>{
   const id=document.getElementById('devId').value.trim();if(!id)return;
-  const loaderSlug=document.getElementById('devLoader').value.trim().toLowerCase()||'rdx';
+  const loaderSlug=document.getElementById('devLoader').value.trim().toLowerCase()||'default';
   try{await api('/api/debug-devices',{method:'POST',body:JSON.stringify({deviceId:id,loaderSlug})});document.getElementById('devId').value='';toast('Device unlocked for '+loaderSlug);await boot()}
   catch(e){toast(e.message)}
 });

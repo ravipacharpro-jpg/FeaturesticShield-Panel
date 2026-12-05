@@ -234,9 +234,15 @@ app.get('/api/config', async (req, res) => {
 
 function cleanText(v, n = 8000) { return String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').slice(0, n); }
 function classifyTag(entry) {
+  const valid = ['so crash', 'sdk crash', 'loader crash', 'crack/tamper', 'bug/issue', 'info'];
   const t = String(entry?.tag || '').trim().toLowerCase();
-  if (['so crash', 'sdk crash', 'loader crash', 'info'].includes(t)) return t;
-  const text = `${entry?.message || ''} ${entry?.pkg || ''} ${entry?.source || ''}`;
+  if (valid.includes(t)) return t;
+  const text = `${entry?.message || ''} ${entry?.pkg || ''} ${entry?.source || ''} ${entry?.crash_category || ''}`;
+  // CRACK / TAMPER first (highest priority) - security events must not be buried as generic crashes.
+  if (/tamper|crack|hook|frida|xposed|magisk|root|signature|security.?breach|integrity|bypass/i.test(text)) return 'crack/tamper';
+  // BUG / ISSUE - explicit error/failure markers.
+  if (/\bbug\b|exception|error|failed|failure|timeout|anr|thread.?stall|deadlock/i.test(text)) return 'bug/issue';
+  // Native .so crashes.
   if (/lib[a-z0-9_.-]*\.so|sigsegv|sigbus|native|fault.offset| crash/i.test(text)) return 'so crash';
   if (/sdk|aar|mundo|microg|gms/i.test(text)) return 'sdk crash';
   if (/loader|connect|login|session|auth/i.test(text)) return 'loader crash';
@@ -295,7 +301,14 @@ async function storeLog(entry) {
     level: cleanText(entry.level || 'INFO', 24),
     message: cleanText(entry.message, 8000),
     source: cleanText(entry.source || 'sdk', 32),
+    category: cleanText(entry.category || (
+      /mundo/i.test(String(entry.source || '')) ? 'mundo' :
+      /box/i.test(String(entry.source || '')) ? 'box' :
+      /loader/i.test(String(entry.source || '')) ? 'loader' : 'sdk'
+    ), 32).toLowerCase(),
     loaderSlug: cleanText(entry.loaderSlug || entry.slug || 'rdx', 64).toLowerCase(),
+    // Actual loader package name (e.g. com.dora.loader) for precise filtering.
+    loaderPkg: cleanText(entry.loaderPkg || entry.loader_package || entry.pkg || '', 128),
     tag: classifyTag(entry)
   };
   _logBuffer.unshift(full);
@@ -316,10 +329,16 @@ app.get('/api/logs', requireAuth, async (req, res) => {
   const level = String(req.query.level || '').slice(0,24);
   const tag = String(req.query.tag || '').slice(0,32);
   const loaderSlug = String(req.query.loaderSlug || '').slice(0,64).toLowerCase();
+  const category = String(req.query.category || '').slice(0,32).toLowerCase();
+  const loaderPkg = String(req.query.loaderPkg || '').slice(0,128);
+  const q = String(req.query.q || '').slice(0,128).toLowerCase();
   const limit = Math.min(parseInt(req.query.limit) || 100, 300);
   const rows = _logBuffer.filter(l =>
     (!pkg || l.pkg === pkg) && (!level || l.level === level) && (!tag || l.tag === tag)
       && (!loaderSlug || l.loaderSlug === loaderSlug)
+      && (!category || l.category === category)
+      && (!loaderPkg || String(l.loaderPkg || '').includes(loaderPkg) || l.loaderSlug === loaderPkg)
+      && (!q || String(l.message || '').toLowerCase().includes(q) || String(l.pkg || '').toLowerCase().includes(q))
   ).slice(0, limit);
   res.json({ logs: rows });
 });
