@@ -185,16 +185,14 @@
       </section>
 
       <section data-pane="loaders" class="card">
-        <h2>Add / Update Loader</h2><div class="sub">Slug <b>rdx</b> = RDX .so payload — link changes are live instantly, same-name replacement loads fresh every time</div>
+        <h2>Add / Update Loader</h2><div class="sub">Slug <b>rdx-loader</b> = RDX payload • .so &amp; Socket files are managed via <b>@FeaturesticInjectorbot</b> (Private B2)</div>
         <div class="grid">
           <div class="field"><label>Slug</label><input id="f-slug" type="text" /></div>
           <div class="field"><label>Loader Name</label><input id="f-name" type="text" /></div>
           <div class="field"><label>Package Name</label><input id="f-pkg" type="text" /></div>
           <div class="field"><label>SDK Key</label><input id="f-sdk" type="text" /></div>
           <div class="field"><label>Login Panel URL</label><input id="f-login" type="text" /></div>
-          <div class="field"><label>.so URL #1</label><input id="f-so" type="text" /></div>
-          <div class="field"><label>.so URL #2</label><input id="f-so2" type="text" /></div>
-          <div class="field"><label>Sock URL</label><input id="f-sock" type="text" /></div>
+          <div class="field"><label>Owner Telegram ID(s)</label><input id="f-tg" type="text" placeholder="e.g. 123456789" /></div>
         </div>
         <div class="row" style="margin:14px 0">
           <label class="row" style="text-transform:none;letter-spacing:0"><input id="f-tamper" type="checkbox" checked /> Block on tamper</label>
@@ -205,7 +203,7 @@
 
       <section data-pane="loaders" class="card">
         <h2>Configured Loaders</h2><div class="sub">Downloads served only via signed tickets</div>
-        <div class="tw"><table><thead><tr><th>Loader</th><th>Package</th><th>SDK Key</th><th>Shield</th><th>Actions</th></tr></thead><tbody id="loadersBody"></tbody></table></div>
+        <div class="tw"><table><thead><tr><th>Loader</th><th>Package</th><th>SDK Key</th><th>Owner TG</th><th>Tamper Guard</th><th>Actions</th></tr></thead><tbody id="loadersBody"></tbody></table></div>
       </section>
 
       <section data-pane="devices" class="card">
@@ -219,14 +217,17 @@
           <div><h2>Live Telemetry Logs</h2><div class="sub">Loader start → end, SDK &amp; native events • archived to B2</div></div>
           <div class="row" style="margin:0">
             <input id="logLoaderFilter" class="input" style="width:auto;max-width:120px;padding:7px 10px;font-size:12px" placeholder="loader slug" />
+            <input id="logSearchFilter" class="input" style="width:auto;max-width:150px;padding:7px 10px;font-size:12px" placeholder="search keyword" />
             <select id="logTagFilter" class="select" style="width:auto;padding:7px 10px;font-size:12px">
               <option value="">All Tags</option>
+              <option value="cracking">Cracking / Tamper</option>
               <option value="so crash">.so Crash</option>
               <option value="sdk crash">SDK Crash</option>
               <option value="loader crash">Loader Crash</option>
               <option value="info">Info</option>
             </select>
             <button class="btn sec sm" id="refreshLogs">Refresh</button>
+            <button class="btn dgr sm" id="clearLogsBtn">Clear Logs</button>
           </div>
         </div>
         <div class="log" id="logsBody"></div>
@@ -281,20 +282,21 @@ function renderLoaders(){
   document.getElementById('loadersBody').innerHTML=loaders.map(l=>`
     <tr><td><strong>${esc(l.slug)}</strong><div style="color:var(--muted);font-size:11px">${esc(l.name)}</div></td>
     <td>${esc(l.package_name)}</td><td class="mono">${esc(l.sdk_key||'-')}</td>
-    <td><span class="pill ${l.block_on_tamper?'':'off'}">${l.block_on_tamper?'ENFORCED':'OFF'}</span></td>
+    <td class="mono">${esc(l.owner_telegram_id||'-')}</td>
+    <td><span class="pill ${l.block_on_tamper?'':'off'}">${l.block_on_tamper?'ENFORCED':'MONITOR'}</span></td>
     <td><div class="row"><button class="btn sec sm" data-edit="${esc(l.slug)}">Edit</button>
     <button class="btn sec sm" data-ticket="${esc(l.slug)}">SO Link</button>
-    <button class="btn dgr sm" data-del="${esc(l.slug)}">Delete</button></div></td></tr>`).join('')||'<tr><td colspan="5" style="color:var(--muted)">No loaders configured.</td></tr>';
+    <button class="btn dgr sm" data-del="${esc(l.slug)}">Delete</button></div></td></tr>`).join('')||'<tr><td colspan="6" style="color:var(--muted)">No loaders configured.</td></tr>';
 }
 function editLoader(slug){
   const l=loaders.find(x=>x.slug===slug);if(!l)return;
-  for(const [k,v] of Object.entries({'f-slug':l.slug,'f-name':l.name,'f-pkg':l.package_name,'f-sdk':l.sdk_key,'f-login':l.login_panel_url,'f-so':l.so_url,'f-so2':l.so_url2,'f-sock':l.sock_url}))document.getElementById(k).value=v||'';
+  for(const [k,v] of Object.entries({'f-slug':l.slug,'f-name':l.name,'f-pkg':l.package_name,'f-sdk':l.sdk_key,'f-login':l.login_panel_url,'f-tg':l.owner_telegram_id}))document.getElementById(k).value=v||'';
   document.getElementById('f-tamper').checked=!!l.block_on_tamper;document.getElementById('f-watch').checked=!!l.enable_watchdog;
   document.querySelector('[data-pane=loaders]').scrollIntoView({behavior:'smooth'});
 }
 async function saveLoader(){
   const g=id=>document.getElementById(id).value.trim();
-  const b={slug:g('f-slug'),name:g('f-name'),packageName:g('f-pkg'),sdkKey:g('f-sdk'),loginPanelUrl:g('f-login'),soUrl:g('f-so'),soUrl2:g('f-so2'),sockUrl:g('f-sock'),blockOnTamper:document.getElementById('f-tamper').checked,enableWatchdog:document.getElementById('f-watch').checked};
+  const b={slug:g('f-slug'),name:g('f-name'),packageName:g('f-pkg'),sdkKey:g('f-sdk'),loginPanelUrl:g('f-login'),ownerTelegramId:g('f-tg'),blockOnTamper:document.getElementById('f-tamper').checked,enableWatchdog:document.getElementById('f-watch').checked};
   try{await api('/api/loaders',{method:'POST',body:JSON.stringify(b)});toast('Loader saved');await boot()}
   catch(e){toast(e.message)}
 }
@@ -339,7 +341,8 @@ function downloadLog(id){
 async function loadLogs(){
   const tag=(document.getElementById('logTagFilter')?.value||'').trim();
   const loaderSlug=(document.getElementById('logLoaderFilter')?.value||'').trim().toLowerCase();
-  const qs=[tag?'tag='+encodeURIComponent(tag):'',loaderSlug?'loaderSlug='+encodeURIComponent(loaderSlug):''].filter(Boolean).join('&');
+  const q=(document.getElementById('logSearchFilter')?.value||'').trim();
+  const qs=[tag?'tag='+encodeURIComponent(tag):'',loaderSlug?'loaderSlug='+encodeURIComponent(loaderSlug):'',q?'q='+encodeURIComponent(q):''].filter(Boolean).join('&');
   try{
     const d=await api('/api/logs'+(qs?'?'+qs:''));
     _logsCache=d.logs||[];
@@ -374,8 +377,10 @@ document.getElementById('logoutBtn').addEventListener('click',logout);
 document.getElementById('menuBtn').addEventListener('click',()=>document.getElementById('sidebar').classList.toggle('open'));
 document.getElementById('saveLoader').addEventListener('click',saveLoader);
 document.getElementById('refreshLogs').addEventListener('click',loadLogs);
+document.getElementById('clearLogsBtn').addEventListener('click',async()=>{if(confirm('Clear all logs?')){await api('/api/logs',{method:'DELETE'});toast('Logs cleared');await loadLogs()}});
 document.getElementById('logTagFilter').addEventListener('change',loadLogs);
 document.getElementById('logLoaderFilter').addEventListener('input',loadLogs);
+document.getElementById('logSearchFilter').addEventListener('input',loadLogs);
 document.getElementById('goLogsBtn').addEventListener('click',()=>applyTab('logs'));
 document.getElementById('addDev').addEventListener('click',async()=>{
   const id=document.getElementById('devId').value.trim();if(!id)return;
