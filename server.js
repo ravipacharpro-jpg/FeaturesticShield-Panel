@@ -403,7 +403,14 @@ app.get('/api/so/:slug', async (req, res) => {
   }
   const rows = await sql`SELECT * FROM shield_loaders WHERE slug = ${req.params.slug} LIMIT 1`;
   const l = rows[0];
-  const target = req.query.slot === '2' ? l?.so_url2 : l?.so_url;
+  let target = String((req.query.slot === '2' ? l?.so_url2 : l?.so_url) || '').trim();
+  // Resolve private R2/B2 object references to the public CDN reader.
+  // r2://so/<slug>/main.so -> https://featurestic-b2-cdn.featurestic-cdn.workers.dev/so?p=so%2F<slug>%2Fmain.so
+  const m = target.match(/^(?:r2|b2):\/\/so\/([^/]+)\/(.+)$/i);
+  if (m) {
+    const obj = encodeURIComponent(`so/${m[1]}/${m[2]}`);
+    target = `https://featurestic-b2-cdn.featurestic-cdn.workers.dev/so?p=${obj}`;
+  }
   if (!target || !/^https:\/\//i.test(target)) return res.status(404).json({ error: 'module not found' });
   try {
     const upstream = await fetch(target, {
