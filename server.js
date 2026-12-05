@@ -418,14 +418,28 @@ app.get('/api/so/:slug', async (req, res) => {
       headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
       signal: AbortSignal.timeout(15000)
     });
-    if (!upstream.ok) return res.status(502).json({ error: 'upstream error' });
+    if (upstream.ok) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${l.slug}.so"`);
+      return res.send(Buffer.from(await upstream.arrayBuffer()));
+    }
+    // Upstream R2/CDN unavailable -> serve bundled fallback payload.
+    const fallback = path.join(__dirname, 'plugins', 'libRDXLOADER01.so');
+    if (!fs.existsSync(fallback)) return res.status(502).json({ error: 'upstream error' });
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${l.slug}.so"`);
-    res.send(Buffer.from(await upstream.arrayBuffer()));
-  } catch (_) { res.status(502).json({ error: 'proxy fetch failed' }); }
+    return res.send(fs.readFileSync(fallback));
+  } catch (_) {
+    // Network error -> bundled fallback too.
+    const fallback = path.join(__dirname, 'plugins', 'libRDXLOADER01.so');
+    if (!fs.existsSync(fallback)) return res.status(502).json({ error: 'proxy fetch failed' });
+    res.setHeader('Content-Type', 'application/octet-stream');
+    return res.send(fs.readFileSync(fallback));
+  }
 });
 
 // ---- Cross-panel internal contracts (shared RDX_CROSS_PANEL_SECRET) ----
