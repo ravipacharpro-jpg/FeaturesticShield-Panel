@@ -26,6 +26,27 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
+// ===== Device identity + PC/Emulator detection =====
+function deviceIdFrom(req) {
+  const explicit = String(req.body?.device_id || req.body?.deviceId || req.query?.device_id || '').trim();
+  if (explicit) return cleanText(explicit, 256);
+  // Fallback: stable hash of IP + User-Agent so every log carries a device identity.
+  const ua = String(req.headers['user-agent'] || 'unknown');
+  const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+  return crypto.createHash('sha256').update(ip + '|' + ua).digest('hex').slice(0, 32);
+}
+function isPcOrEmulator(req) {
+  const ua = String(req.headers['user-agent'] || '');
+  // PC browsers / curl / scrapers / common emulator desktop tooling
+  if (/(mozilla|chrome|safari|firefox|edge|opera|windows|macintosh|x11|linux x86_64|curl|postman|python-requests|axios)/i.test(ua)) return true;
+  if (/(emulator|genymotion|bluestacks|nox|ldplayer|mumu|memu|android studio)/i.test(ua)) return true;
+  return false;
+}
+function isNativeClient(req) {
+  const ua = String(req.headers['user-agent'] || '');
+  return /(dalvik|okhttp|featurestic|android)/i.test(ua) && !isPcOrEmulator(req);
+}
+
 let _dbReady = null;
 function ensureDb() {
   if (!_dbReady) _dbReady = initDb().catch(e => { _dbReady = null; throw e; });
@@ -204,6 +225,11 @@ app.get('/api/config', async (req, res) => {
   try {
     const slug = String(req.query.slug || '').trim();
     const pkg = String(req.query.pkg || '').trim();
+    // PC / emulator / scraper access is refused outright - no config, no payload.
+    if (isPcOrEmulator(req)) {
+      return res.json({ blocked: true, reason: 'UNSUPPORTED_ENVIRONMENT',
+        message: 'Access from desktop or emulator environments is not permitted.' });
+    }
     const deviceId = String(req.query.device_id || '').trim();
     const rows = await sql`SELECT * FROM shield_loaders WHERE (${slug} <> '' AND slug = ${slug}) OR (${pkg} <> '' AND package_name = ${pkg}) LIMIT 1`;
     const l = rows[0];
@@ -238,10 +264,12 @@ function classifyTag(entry) {
   const t = String(entry?.tag || '').trim().toLowerCase();
   if (valid.includes(t)) return t;
   const text = `${entry?.message || ''} ${entry?.pkg || ''} ${entry?.source || ''} ${entry?.crash_category || ''}`;
-  // CRACK / TAMPER first (highest priority) - security events must not be buried as generic crashes.
-  if (/tamper|crack|hook|frida|xposed|magisk|root|signature|security.?breach|integrity|bypass/i.test(text)) return 'crack/tamper';
-  // BUG / ISSUE - explicit error/failure markers.
-  if (/\bbug\b|exception|error|failed|failure|timeout|anr|thread.?stall|deadlock/i.test(text)) return 'bug/issue';
+  // REAL crack/tamper signals only - generic Android errors that merely carry a
+  // "security_tamper" crash_type (forwarded from the Box panel) are NOT cracks.
+  const realTamper = /frida|gadget|xposed|lsposed|magisk|rooted|unauthorized.?signature|security.?breach|integrity.?fail|hook.?detected|anti.?tamper|bypass.?detected/i.test(text);
+  if (realTamper && !/(setHiddenApiExemptions|NullPointerException|Miui|HDmpve|AudioRecord|dolphin|DownloadProcess)/i.test(text)) return 'crack/tamper';
+  // BUG / ISSUE - explicit error/failure markers (incl. generic Android errors).
+  if (/\bbug\b|exception|error|failed|failure|timeout|anr|thread.?stall|deadlock|setHiddenApiExemptions|Miui|HDmpve|AudioRecord|dolphin|DownloadProcess|sentinel/i.test(text)) return 'bug/issue';
   // Native .so crashes.
   if (/lib[a-z0-9_.-]*\.so|sigsegv|sigbus|native|fault.offset| crash/i.test(text)) return 'so crash';
   if (/sdk|aar|mundo|microg|gms/i.test(text)) return 'sdk crash';
@@ -293,11 +321,12 @@ async function archiveLogToB2(entry) {
 const _logBuffer = [];
 let _logSeq = 0;
 async function storeLog(entry) {
+  const tag = classifyTag(entry);
   const full = {
     id: ++_logSeq,
     ts: entry.ts || new Date().toISOString(),
     pkg: cleanText(entry.pkg, 128),
-    device_id: cleanText(entry.deviceId || entry.device_id, 256),
+    device_id: cleanText(entry.deviceId || entry.device_id || entry._deviceId || 'unknown', 256),
     level: cleanText(entry.level || 'INFO', 24),
     message: cleanText(entry.message, 8000),
     source: cleanText(entry.source || 'sdk', 32),
@@ -309,17 +338,28 @@ async function storeLog(entry) {
     loaderSlug: cleanText(entry.loaderSlug || entry.slug || 'rdx', 64).toLowerCase(),
     // Actual loader package name (e.g. com.dora.loader) for precise filtering.
     loaderPkg: cleanText(entry.loaderPkg || entry.loader_package || entry.pkg || '', 128),
-    tag: classifyTag(entry)
+    tag
   };
   _logBuffer.unshift(full);
   if (_logBuffer.length > 200) _logBuffer.length = 200;
   await archiveLogToB2(full);
+  // AUTO-BAN: any real crack/tamper event bans the device for 12 hours.
+  if (tag === 'crack/tamper' && full.device_id && full.device_id !== 'unknown') {
+    try {
+      await sql`
+        INSERT INTO shield_bans (device_id, reason, source, expires_at, updated_at)
+        VALUES (${full.device_id}, ${cleanText(full.message.slice(0, 255))}, 'auto-crack', NOW() + INTERVAL '12 hours', NOW())
+        ON CONFLICT (device_id) DO UPDATE SET reason=EXCLUDED.reason, source='auto-crack',
+          expires_at=NOW() + INTERVAL '12 hours', updated_at=NOW()
+      `;
+    } catch (e) { /* DB optional for auto-ban best effort */ }
+  }
 }
 app.post('/api/logs', rateLimit('logs', 120, 60 * 1000), async (req, res) => {
   try {
     const b = req.body || {};
     if (!b.message && !b.stacktrace) return res.status(400).json({ error: 'empty log' });
-    await storeLog({ ...b, message: b.message || b.stacktrace, source: String(b.source || 'sdk') });
+    await storeLog({ ...b, message: b.message || b.stacktrace, source: String(b.source || 'sdk'), _deviceId: deviceIdFrom(req) });
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
