@@ -404,18 +404,22 @@ app.get('/api/so/:slug', async (req, res) => {
   const rows = await sql`SELECT * FROM shield_loaders WHERE slug = ${req.params.slug} LIMIT 1`;
   const l = rows[0];
   let target = String((req.query.slot === '2' ? l?.so_url2 : l?.so_url) || '').trim();
-  // Resolve private R2/B2 object references to the public CDN reader.
-  // r2://so/<slug>/main.so -> https://featurestic-b2-cdn.featurestic-cdn.workers.dev/so?p=so%2F<slug>%2Fmain.so
+  // Resolve private R2/B2 object references to our signed CDN reader.
+  // The /fs endpoint is signed with FS_UPLOAD_SECRET (same secret the bot uses
+  // to upload), so no legacy SIGN_SECRET is required here.
   const m = target.match(/^(?:r2|b2):\/\/so\/([^/]+)\/(.+)$/i);
   if (m) {
-    const obj = encodeURIComponent(`so/${m[1]}/${m[2]}`);
-    target = `https://featurestic-b2-cdn.featurestic-cdn.workers.dev/so?p=${obj}`;
+    const obj = `so/${m[1]}/${m[2]}`;
+    const exp = Date.now() + 5 * 60 * 1000;
+    const sig = crypto.createHmac('sha256', process.env.FS_UPLOAD_SECRET || '')
+      .update(`${obj}:${exp}`).digest('hex');
+    target = `https://featurestic-b2-cdn.featurestic-cdn.workers.dev/fs?p=${encodeURIComponent(obj)}&exp=${exp}&sig=${sig}`;
   }
   if (!target || !/^https:\/\//i.test(target)) return res.status(404).json({ error: 'module not found' });
   try {
     const upstream = await fetch(target, {
       cache: 'no-store',
-      headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
+      headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', 'User-Agent': 'FeaturesticPanel/1.0' },
       signal: AbortSignal.timeout(15000)
     });
     if (upstream.ok) {
