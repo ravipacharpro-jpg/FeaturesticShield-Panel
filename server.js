@@ -168,7 +168,7 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
   const normUrl = (v, allowWs = false) => {
     const s = String(v || '').trim();
     if (!s) return '';
-    const ok = allowWs ? /^(https?|wss?):\/\//i : /^https?:\/\//i;
+    const ok = allowWs ? /^(https?|wss?|r2|b2):\/\//i : /^(https?|r2|b2):\/\//i;
     if (ok.test(s)) return s;
     if (/^(javascript|data|file):/i.test(s)) return null;
     if (/^[a-z0-9.-]+(:\d+)?(\/|$)/i.test(s)) return 'https://' + s;
