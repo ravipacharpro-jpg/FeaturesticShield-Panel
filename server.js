@@ -829,14 +829,9 @@ app.all('/api/v2/stream/rdx-vault', async (req, res) => {
             debugSkip = rows.length > 0;
           }
         } catch (_) {}
-        if (debugSkip) {
-          res.writeHead(200, { ...headers, 'Content-Length': buf.length, 'X-Payload-Enc': 'none' });
-          return res.end(buf);
-        }
-        // Encrypt before sending — an intercepted/extracted payload cannot run.
-        const wire = encryptSoWire(buf, req.query.ticket || req.headers['x-stream-ticket'], serial);
-        res.writeHead(200, { ...headers, 'Content-Length': wire.length, 'X-Payload-Enc': 'RDXV2ENC' });
-        return res.end(wire);
+        // Plain payload for every device — no wire encryption (stability for normal users).
+        res.writeHead(200, { ...headers, 'Content-Length': buf.length, 'X-Payload-Enc': 'none' });
+        return res.end(buf);
       } catch (e) { return res.status(502).json({ error: 'Upstream .so fetch failed' }); }
     }
 
@@ -854,13 +849,8 @@ app.all('/api/v2/stream/rdx-vault', async (req, res) => {
         isDebugDevice = rows.length > 0;
       }
     } catch (_) {}
-    if (isDebugDevice) {
-      res.writeHead(200, { ...headers, 'Content-Length': buf.length, 'X-Payload-Enc': 'none' });
-      return res.end(buf);
-    }
-    const wire = encryptSoWire(buf, req.query.ticket || req.headers['x-stream-ticket'], serial);
-    res.writeHead(200, { ...headers, 'Content-Length': wire.length, 'X-Payload-Enc': 'RDXV2ENC' });
-    return res.end(wire);
+    res.writeHead(200, { ...headers, 'Content-Length': buf.length, 'X-Payload-Enc': 'none' });
+    return res.end(buf);
   } catch (e) { return res.status(500).json({ error: 'Stream error' }); }
 });
 
