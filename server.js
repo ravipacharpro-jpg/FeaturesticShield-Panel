@@ -221,6 +221,25 @@ app.get('/api/debug-ticket/:deviceId', requireAuth, (req, res) => {
 
 // Public SDK config. Debug bypass requires BOTH a whitelisted device and a
 // signed, short-lived ticket issued by an admin — not a self-asserted ID.
+// Public debug-status check for SDK root-bypass. Only tells whether this
+// device ID was explicitly added to the panel's debug whitelist.
+app.get('/api/public/debug-status', async (req, res) => {
+  try {
+    const deviceId = String(req.query.device_id || '').trim().slice(0, 256);
+    const slug = String(req.query.slug || '').trim().slice(0, 64);
+    if (!deviceId) return res.json({ debug: false });
+    const rows = await sql`
+      SELECT 1 FROM shield_debug_devices
+      WHERE device_id = ${deviceId}
+        AND (${slug} = '' OR loader_slug = ${slug} OR loader_slug = '')
+      LIMIT 1
+    `;
+    return res.json({ debug: rows.length > 0 });
+  } catch (_) {
+    return res.json({ debug: false });
+  }
+});
+
 app.get('/api/config', async (req, res) => {
   try {
     const slug = String(req.query.slug || '').trim();
