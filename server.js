@@ -389,6 +389,269 @@ app.get('/api/audit', requireAuth, async (req, res) => {
   res.json({ audit: rows });
 });
 
+// ---- Telegram Bot (@FeaturesticInjectorbot) + Cloudflare R2 payload delivery ----
+const TG_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
+const TG_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || '';
+const TG_ADMIN_IDS = new Set((process.env.TELEGRAM_ADMIN_IDS || '1969067694').split(',').map(s => s.trim()).filter(Boolean));
+const MAX_BOT_UPLOAD_BYTES = 20 * 1024 * 1024;
+const SLOT_META = {
+  '1': { label: 'Primary .so', col: 'so_url', file: 'main.so' },
+  '2': { label: 'Offset .so', col: 'so_url2', file: 'offset.so' },
+  'sock': { label: 'Sock URL', col: 'sock_url', file: '' }
+};
+const SO_CDN = 'https://featurestic-b2-cdn.featurestic-cdn.workers.dev';
+
+async function tgCall(method, body) {
+  if (!TG_TOKEN) return null;
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000)
+    });
+    return await r.json().catch(() => null);
+  } catch (e) {
+    console.error('[tgCall]', method, e.message);
+    return null;
+  }
+}
+
+async function getLoadersForTg(tgId) {
+  const idStr = String(tgId || '').trim();
+  if (!idStr) return [];
+  if (TG_ADMIN_IDS.has(idStr)) {
+    return sql`SELECT slug, name, package_name, owner_telegram_id FROM shield_loaders ORDER BY slug`;
+  }
+  return sql`
+    SELECT slug, name, package_name, owner_telegram_id
+    FROM shield_loaders
+    WHERE (',' || REPLACE(COALESCE(owner_telegram_id, ''), ' ', '') || ',') LIKE ('%,' || ${idStr} || ',%')
+    ORDER BY slug
+  `;
+}
+
+function buildLoadersKeyboard(loaders) {
+  const rows = loaders.map(l => [{
+    text: `${l.name || l.slug} (${l.package_name})`,
+    callback_data: `pick:${l.slug}`
+  }]);
+  if (loaders.length > 1) {
+    rows.unshift([{ text: `ALL Loaders (${loaders.length})`, callback_data: 'pick:__ALL__' }]);
+  }
+  return { inline_keyboard: rows };
+}
+
+function buildSlotsKeyboard(slug) {
+  return {
+    inline_keyboard: [
+      [{ text: '1. Primary .so', callback_data: `slot:${slug}:1` }],
+      [{ text: '2. Offset .so', callback_data: `slot:${slug}:2` }],
+      [{ text: '3. Sock URL', callback_data: `slot:${slug}:sock` }],
+      [{ text: 'Back to Loaders', callback_data: 'apps' }]
+    ]
+  };
+}
+
+async function applySlotValue(slug, slot, value) {
+  if (slot === '1') {
+    await sql`UPDATE shield_loaders SET so_url = ${value}, updated_at = NOW() WHERE slug = ${slug}`;
+  } else if (slot === '2') {
+    await sql`UPDATE shield_loaders SET so_url2 = ${value}, updated_at = NOW() WHERE slug = ${slug}`;
+  } else if (slot === 'sock') {
+    await sql`UPDATE shield_loaders SET sock_url = ${value}, updated_at = NOW() WHERE slug = ${slug}`;
+  }
+}
+
+async function uploadBotPayloadToR2(slug, slot, buf) {
+  const file = SLOT_META[slot].file;
+  const key = `so/${slug}/${file}`;
+  const r = await fetch(`${SO_CDN}/internal/fs-upload?p=${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    headers: {
+      'x-fs-secret': process.env.FS_UPLOAD_SECRET || '',
+      'Content-Type': 'application/octet-stream'
+    },
+    body: buf,
+    signal: AbortSignal.timeout(25000)
+  });
+  if (!r.ok) throw new Error(`R2 upload failed (${r.status})`);
+  return key;
+}
+
+app.post('/api/telegram-webhook', async (req, res) => {
+  try {
+    if (!TG_TOKEN) return res.status(503).json({ error: 'Bot not configured' });
+    const hdrSecret = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+    if (TG_SECRET && !safeEqual(hdrSecret, TG_SECRET)) return res.status(403).json({ error: 'Forbidden' });
+    const u = req.body || {};
+
+    if (u.callback_query) {
+      const cq = u.callback_query;
+      const tgId = String(cq.from?.id || '');
+      const chatId = cq.message?.chat?.id;
+      const msgId = cq.message?.message_id;
+      const data = String(cq.data || '');
+      await tgCall('answerCallbackQuery', { callback_query_id: cq.id });
+      const loaders = await getLoadersForTg(tgId);
+
+      if (data === 'apps') {
+        if (!loaders.length) {
+          await tgCall('editMessageText', {
+            chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
+            text: `Your Telegram ID: <code>${tgId}</code>\n\nNo loader is linked to this ID yet. Send your ID to the owner.`
+          });
+          return res.json({ ok: true });
+        }
+        await tgCall('editMessageText', {
+          chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
+          text: `Your Telegram ID: <code>${tgId}</code>\n\nSelect your loader:`,
+          reply_markup: buildLoadersKeyboard(loaders)
+        });
+        return res.json({ ok: true });
+      }
+
+      if (data.startsWith('pick:')) {
+        const slug = data.slice(5);
+        if (slug !== '__ALL__' && !loaders.some(l => l.slug === slug)) {
+          await tgCall('sendMessage', { chat_id: chatId, text: 'Access denied for this loader.' });
+          return res.json({ ok: true });
+        }
+        const title = slug === '__ALL__' ? `ALL Loaders (${loaders.length})` : slug;
+        await tgCall('editMessageText', {
+          chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
+          text: `Loader: <b>${title}</b>\n\nSelect the slot to update:`,
+          reply_markup: buildSlotsKeyboard(slug)
+        });
+        return res.json({ ok: true });
+      }
+
+      if (data.startsWith('slot:')) {
+        const parts = data.split(':');
+        const slug = parts[1];
+        const slot = parts[2];
+        if (!SLOT_META[slot] || (slug !== '__ALL__' && !loaders.some(l => l.slug === slug))) {
+          await tgCall('sendMessage', { chat_id: chatId, text: 'Invalid slot selection.' });
+          return res.json({ ok: true });
+        }
+        await sql`
+          INSERT INTO shield_bot_sessions (telegram_id, selected_slug, selected_slot, updated_at)
+          VALUES (${tgId}, ${slug}, ${slot}, NOW())
+          ON CONFLICT (telegram_id) DO UPDATE SET selected_slug=EXCLUDED.selected_slug, selected_slot=EXCLUDED.selected_slot, updated_at=NOW()
+        `;
+        const extra = slot === 'sock' ? '\nOr send a https:// / wss:// link directly.' : '';
+        await tgCall('sendMessage', {
+          chat_id: chatId,
+          parse_mode: 'HTML',
+          text: `Selected: <b>${slug === '__ALL__' ? 'ALL Loaders' : slug}</b> -> <b>${SLOT_META[slot].label}</b>\n\n` +
+                `Send the .so file here (up to 20 MB). It will be saved to Cloudflare R2 for your selected loader.${extra}`
+        });
+        return res.json({ ok: true });
+      }
+      return res.json({ ok: true });
+    }
+
+    const msg = u.message;
+    if (!msg || !msg.from) return res.json({ ok: true });
+    const tgId = String(msg.from.id);
+    const chatId = msg.chat.id;
+    const text = String(msg.text || '').trim();
+    const loaders = await getLoadersForTg(tgId);
+
+    if (text === '/start' || text === '/myapps' || text === '/id') {
+      if (!loaders.length) {
+        await tgCall('sendMessage', {
+          chat_id: chatId, parse_mode: 'HTML',
+          text: `Welcome to <b>Featurestic Shield Bot</b>\n\nYour Telegram ID: <code>${tgId}</code>\n\nNo loader is linked to this ID yet. Send your ID to the owner.`
+        });
+      } else {
+        await tgCall('sendMessage', {
+          chat_id: chatId, parse_mode: 'HTML',
+          text: `Welcome to <b>Featurestic Shield Bot</b>\nYour Telegram ID: <code>${tgId}</code>\n\nSelect your loader:`,
+          reply_markup: buildLoadersKeyboard(loaders)
+        });
+      }
+      return res.json({ ok: true });
+    }
+
+    const sessRows = await sql`SELECT selected_slug, selected_slot FROM shield_bot_sessions WHERE telegram_id = ${tgId} LIMIT 1`;
+    const sess = sessRows[0];
+
+    if (msg.document) {
+      if (!sess || !sess.selected_slug || !SLOT_META[sess.selected_slot]) {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'Use /start first to select your loader and slot.' });
+        return res.json({ ok: true });
+      }
+      const doc = msg.document;
+      if (Number(doc.file_size || 0) > MAX_BOT_UPLOAD_BYTES) {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'File exceeds the 20 MB limit.' });
+        return res.json({ ok: true });
+      }
+      const targets = sess.selected_slug === '__ALL__'
+        ? loaders
+        : loaders.filter(l => l.slug === sess.selected_slug);
+      if (!targets.length) {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'You do not have access to this loader.' });
+        return res.json({ ok: true });
+      }
+      const gf = await tgCall('getFile', { file_id: doc.file_id });
+      const filePath = gf?.result?.file_path;
+      if (!filePath) {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'Could not fetch the file from Telegram.' });
+        return res.json({ ok: true });
+      }
+      const dl = await fetch(`https://api.telegram.org/file/bot${TG_TOKEN}/${filePath}`, { signal: AbortSignal.timeout(25000) });
+      if (!dl.ok) {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'File download failed.' });
+        return res.json({ ok: true });
+      }
+      const buf = Buffer.from(await dl.arrayBuffer());
+      const meta = SLOT_META[sess.selected_slot];
+      if (meta.file && buf.subarray(0, 4).toString('hex') !== '7f454c46') {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'Invalid payload: expected an ELF .so file.' });
+        return res.json({ ok: true });
+      }
+      for (const l of targets) {
+        const key = await uploadBotPayloadToR2(l.slug, sess.selected_slot, buf);
+        await applySlotValue(l.slug, sess.selected_slot, `r2://${key}`);
+        await audit(`tg:${tgId}`, 'BOT_SO_UPDATED', `${l.slug}:${sess.selected_slot} (${buf.length}B) -> ${key}`, req);
+      }
+      await tgCall('sendMessage', {
+        chat_id: chatId, parse_mode: 'HTML',
+        text: `Updated <b>${targets.length}</b> loader(s) [<b>${meta.label}</b>] in Cloudflare R2 (${(buf.length / 1024).toFixed(1)} KB).`
+      });
+      return res.json({ ok: true });
+    }
+
+    if (text && sess && sess.selected_slot === 'sock' && /^(https?|wss?):\/\//i.test(text)) {
+      const targets = sess.selected_slug === '__ALL__'
+        ? loaders
+        : loaders.filter(l => l.slug === sess.selected_slug);
+      if (!targets.length) {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'Access denied.' });
+        return res.json({ ok: true });
+      }
+      for (const l of targets) {
+        await applySlotValue(l.slug, 'sock', text.slice(0, 500));
+        await audit(`tg:${tgId}`, 'BOT_SOCK_URL_UPDATED', `${l.slug}:sock`, req);
+      }
+      await tgCall('sendMessage', { chat_id: chatId, text: `Sock URL updated for ${targets.length} loader(s).` });
+      return res.json({ ok: true });
+    }
+
+    if (text && !text.startsWith('/')) {
+      await tgCall('sendMessage', {
+        chat_id: chatId, parse_mode: 'HTML',
+        text: 'Use /start to select a loader, then send the .so file.'
+      });
+    }
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[tg-webhook]', e);
+    return res.json({ ok: true });
+  }
+});
+
 app.get('/api/so-ticket/:slug', requireAuth, (req, res) => {
   res.json({ ticket: ticket({ s: req.params.slug, k: 'so' }, 5 * 60 * 1000, SESSION_SECRET) });
 });
