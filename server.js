@@ -431,12 +431,14 @@ async function getLoadersForTg(tgId) {
   `;
 }
 
-function buildLoadersKeyboard(loaders) {
+function buildLoadersKeyboard(loaders, tgId) {
   const rows = loaders.map(l => [{
     text: `${l.name || l.slug} (${l.package_name})`,
     callback_data: `pick:${l.slug}`
   }]);
-  if (loaders.length > 1) {
+  // Bulk "ALL" access is owner-only. A regular user must never be able to
+  // push one payload into loaders that belong to someone else.
+  if (loaders.length > 1 && TG_ADMIN_IDS.has(String(tgId || ''))) {
     rows.unshift([{ text: `ALL Loaders (${loaders.length})`, callback_data: 'pick:__ALL__' }]);
   }
   return { inline_keyboard: rows };
@@ -506,13 +508,17 @@ app.post('/api/telegram-webhook', async (req, res) => {
         await tgCall('editMessageText', {
           chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
           text: `Your Telegram ID: <code>${tgId}</code>\n\nSelect your loader:`,
-          reply_markup: buildLoadersKeyboard(loaders)
+          reply_markup: buildLoadersKeyboard(loaders, tgId)
         });
         return res.json({ ok: true });
       }
 
       if (data.startsWith('pick:')) {
         const slug = data.slice(5);
+        if (slug === '__ALL__' && !TG_ADMIN_IDS.has(tgId)) {
+          await tgCall('sendMessage', { chat_id: chatId, text: 'Access denied for bulk upload.' });
+          return res.json({ ok: true });
+        }
         if (slug !== '__ALL__' && !loaders.some(l => l.slug === slug)) {
           await tgCall('sendMessage', { chat_id: chatId, text: 'Access denied for this loader.' });
           return res.json({ ok: true });
@@ -530,6 +536,10 @@ app.post('/api/telegram-webhook', async (req, res) => {
         const parts = data.split(':');
         const slug = parts[1];
         const slot = parts[2];
+        if (slug === '__ALL__' && !TG_ADMIN_IDS.has(tgId)) {
+          await tgCall('sendMessage', { chat_id: chatId, text: 'Access denied for bulk upload.' });
+          return res.json({ ok: true });
+        }
         if (!SLOT_META[slot] || (slug !== '__ALL__' && !loaders.some(l => l.slug === slug))) {
           await tgCall('sendMessage', { chat_id: chatId, text: 'Invalid slot selection.' });
           return res.json({ ok: true });
@@ -568,7 +578,7 @@ app.post('/api/telegram-webhook', async (req, res) => {
         await tgCall('sendMessage', {
           chat_id: chatId, parse_mode: 'HTML',
           text: `Welcome to <b>Featurestic Shield Bot</b>\nYour Telegram ID: <code>${tgId}</code>\n\nSelect your loader:`,
-          reply_markup: buildLoadersKeyboard(loaders)
+          reply_markup: buildLoadersKeyboard(loaders, tgId)
         });
       }
       return res.json({ ok: true });
@@ -587,7 +597,8 @@ app.post('/api/telegram-webhook', async (req, res) => {
         await tgCall('sendMessage', { chat_id: chatId, text: 'File exceeds the 20 MB limit.' });
         return res.json({ ok: true });
       }
-      const targets = sess.selected_slug === '__ALL__'
+      const isAdmin = TG_ADMIN_IDS.has(tgId);
+      const targets = (sess.selected_slug === '__ALL__' && isAdmin)
         ? loaders
         : loaders.filter(l => l.slug === sess.selected_slug);
       if (!targets.length) {
@@ -624,7 +635,7 @@ app.post('/api/telegram-webhook', async (req, res) => {
     }
 
     if (text && sess && sess.selected_slot === 'sock' && /^(https?|wss?):\/\//i.test(text)) {
-      const targets = sess.selected_slug === '__ALL__'
+      const targets = (sess.selected_slug === '__ALL__' && TG_ADMIN_IDS.has(tgId))
         ? loaders
         : loaders.filter(l => l.slug === sess.selected_slug);
       if (!targets.length) {
