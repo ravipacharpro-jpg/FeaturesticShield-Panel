@@ -59,6 +59,7 @@ async function initDb() {
       await sql`ALTER TABLE shield_logs ADD COLUMN IF NOT EXISTS tag VARCHAR(32) DEFAULT 'info'`;
       await sql`CREATE INDEX IF NOT EXISTS idx_shield_logs_tag ON shield_logs(tag, id DESC)`;
       await migrateLoaderIsolation();
+      await ensureGatewayTables();
       return;
     }
     await sql`CREATE TABLE IF NOT EXISTS shield_admins (
@@ -119,9 +120,41 @@ async function initDb() {
       updated_at TIMESTAMPTZ DEFAULT NOW()
     )`;
     await migrateLoaderIsolation();
+    await ensureGatewayTables();
     console.log('[Shield DB] schema ready');
   })().catch(e => { _ready = null; throw e; });
   return _ready;
+}
+
+async function ensureGatewayTables() {
+  await sql`CREATE TABLE IF NOT EXISTS shield_gateway_slots (
+    slot_id VARCHAR(64) PRIMARY KEY,
+    owner_user VARCHAR(64) NOT NULL DEFAULT 'default',
+    loader_name VARCHAR(128) NOT NULL,
+    package_name VARCHAR(128) NOT NULL,
+    upstream_so_url TEXT DEFAULT '',
+    upstream_aar_url TEXT DEFAULT '',
+    encryption_algo VARCHAR(32) DEFAULT 'AES-256-GCM',
+    decryption_key_enc TEXT DEFAULT '',
+    target_login_panel_url TEXT NOT NULL,
+    active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+  )`;
+  await sql`CREATE INDEX IF NOT EXISTS idx_gw_slots_pkg ON shield_gateway_slots(package_name, active)`;
+  await sql`CREATE TABLE IF NOT EXISTS shield_gateway_logs (
+    id BIGSERIAL PRIMARY KEY,
+    ts TIMESTAMPTZ DEFAULT NOW(),
+    slot_id VARCHAR(64) DEFAULT '',
+    package_name VARCHAR(128) DEFAULT '',
+    device_id VARCHAR(256) DEFAULT '',
+    stage VARCHAR(32) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    error_code VARCHAR(48) DEFAULT '',
+    message TEXT DEFAULT '',
+    ip VARCHAR(64) DEFAULT ''
+  )`;
+  await sql`CREATE INDEX IF NOT EXISTS idx_gw_logs_ts ON shield_gateway_logs(id DESC)`;
 }
 
 module.exports = { sql, initDb, pool };

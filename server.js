@@ -854,6 +854,17 @@ app.all('/api/v2/stream/rdx-vault', async (req, res) => {
   } catch (e) { return res.status(500).json({ error: 'Stream error' }); }
 });
 
+require('./src/gatewayRoutes')(app, {
+  sql,
+  requireAuth,
+  rateLimit,
+  audit,
+  ticket,
+  readTicket,
+  SESSION_SECRET,
+  deviceIdFrom
+});
+
 app.get('*', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 if (process.env.VERCEL !== '1' && require.main === module) {

@@ -201,6 +201,7 @@
         <div class="nav-section">Operations</div>
         <button class="active" data-tab="overview"><svg class="ico"><use href="#i-grid"/></svg> Overview</button>
         <button data-tab="loaders"><svg class="ico"><use href="#i-box"/></svg> Loaders</button>
+        <button data-tab="gateway"><svg class="ico"><use href="#i-shield"/></svg> Gateway Proxy</button>
         <div class="nav-section">Security</div>
         <button data-tab="devices"><svg class="ico"><use href="#i-device"/></svg> Debug Devices</button>
         <div class="nav-section">Monitoring</div>
@@ -297,6 +298,36 @@
         <h2>Audit Trail</h2><div class="sub">Admin + cross-panel actions (via internal API)</div>
         <div class="log" id="auditBody"></div>
       </section>
+
+      <section data-pane="gateway" class="card">
+        <h2>Central Gateway Slot Management</h2>
+        <div class="sub">Multi-tenant reverse proxy slots: package binding, GitHub .so/.aar upstreams, encrypted keys, and vendor login URL</div>
+        <div class="grid2" style="margin-bottom:10px">
+          <input id="gwSlotId" placeholder="Slot ID (e.g. client-alpha)">
+          <input id="gwOwner" placeholder="Owner User / Tenant (e.g. ravi)">
+          <input id="gwLoaderName" placeholder="Loader Name (e.g. AlphaLoader)">
+          <input id="gwPkgName" placeholder="Package Name (e.g. com.alpha.loader)">
+          <input id="gwSoUrl" placeholder="Upstream .so GitHub HTTPS URL">
+          <input id="gwAarUrl" placeholder="Upstream .aar GitHub HTTPS URL">
+          <select id="gwAlgo"><option value="AES-256-GCM">AES-256-GCM</option><option value="ChaCha20-Poly1305">ChaCha20-Poly1305</option></select>
+          <input id="gwDecKey" type="password" placeholder="Decryption Key (leave blank to keep existing)">
+        </div>
+        <div class="row" style="margin-bottom:14px">
+          <input id="gwLoginUrl" placeholder="Target Login Panel URL (https://...)" style="flex:1">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input id="gwActive" type="checkbox" checked> Active</label>
+          <button class="btn" onclick="saveGatewaySlot()">Save Slot</button>
+        </div>
+        <div style="overflow:auto">
+          <table>
+            <thead><tr><th>Slot / Owner</th><th>Package</th><th>Algo / Key</th><th>Login Panel</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody id="gwSlotsBody"></tbody>
+          </table>
+        </div>
+      </section>
+      <section data-pane="gateway" class="card">
+        <div class="section-head"><div><h2>Gateway Proxy Logs</h2><div class="sub">Stage-by-stage auth, key release, and payload proxy events</div></div><button class="btn sec sm" onclick="loadGatewayLogs()">Refresh</button></div>
+        <div class="log" id="gwLogsBody"></div>
+      </section>
     </main>
   </div>
 </div>
@@ -336,7 +367,7 @@ async function boot(){
   document.getElementById('sShield').textContent=loaders.filter(l=>l.block_on_tamper).length;
   document.getElementById('sDevices').textContent=(d.debugDevices||[]).length;
   document.getElementById('sLogs').textContent=d.stats?.logs||0;
-  renderLoaders();renderDevices(d.debugDevices||[]);loadLogs();loadAudit();applyTab('overview');
+  renderLoaders();renderDevices(d.debugDevices||[]);loadLogs();loadAudit();loadGatewaySlots();loadGatewayLogs();applyTab('overview');
 }
 function renderLoaders(){
   document.getElementById('loadersBody').innerHTML=loaders.map(l=>`
@@ -471,6 +502,57 @@ document.getElementById('addDev').addEventListener('click',async()=>{
   catch(e){toast(e.message)}
 });
 if(token)boot().catch(()=>logout());
+async function loadGatewaySlots(){
+  try{
+    const d=await api('/api/gateway/slots');
+    const rows=d.slots||[];
+    document.getElementById('gwSlotsBody').innerHTML=rows.map(s=>`
+      <tr>
+        <td><strong>${esc(s.slot_id)}</strong><div style="color:var(--muted);font-size:11px">${esc(s.owner_user)} · ${esc(s.loader_name)}</div></td>
+        <td class="mono">${esc(s.package_name)}</td>
+        <td class="mono">${esc(s.encryption_algo)} · ${s.has_decryption_key?'SET':'NONE'}</td>
+        <td class="mono" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(s.target_login_panel_url)}</td>
+        <td><span class="badge">${s.active?'ACTIVE':'DISABLED'}</span></td>
+        <td class="row">
+          <button class="btn sec sm" onclick="toggleGatewaySlot('${esc(s.slot_id)}')">${s.active?'Disable':'Enable'}</button>
+          <button class="btn sec sm" onclick="delGatewaySlot('${esc(s.slot_id)}')">Delete</button>
+        </td>
+      </tr>`).join('')||'<tr><td colspan="6" style="color:var(--muted)">No gateway slots yet</td></tr>';
+  }catch(e){console.warn(e)}
+}
+async function saveGatewaySlot(){
+  try{
+    await api('/api/gateway/slots',{method:'POST',body:JSON.stringify({
+      slot_id:document.getElementById('gwSlotId').value,
+      owner_user:document.getElementById('gwOwner').value,
+      loader_name:document.getElementById('gwLoaderName').value,
+      package_name:document.getElementById('gwPkgName').value,
+      upstream_so_url:document.getElementById('gwSoUrl').value,
+      upstream_aar_url:document.getElementById('gwAarUrl').value,
+      encryption_algo:document.getElementById('gwAlgo').value,
+      decryption_key:document.getElementById('gwDecKey').value,
+      target_login_panel_url:document.getElementById('gwLoginUrl').value,
+      active:document.getElementById('gwActive').checked
+    })});
+    document.getElementById('gwDecKey').value='';
+    toast('Gateway slot saved');
+    await loadGatewaySlots();
+  }catch(e){toast(e.message)}
+}
+async function toggleGatewaySlot(id){
+  try{await api('/api/gateway/slots/'+encodeURIComponent(id)+'/toggle',{method:'PATCH'});toast('Slot toggled');await loadGatewaySlots();}catch(e){toast(e.message)}
+}
+async function delGatewaySlot(id){
+  try{await api('/api/gateway/slots/'+encodeURIComponent(id),{method:'DELETE'});toast('Slot deleted');await loadGatewaySlots();}catch(e){toast(e.message)}
+}
+async function loadGatewayLogs(){
+  try{
+    const d=await api('/api/gateway/logs?limit=80');
+    document.getElementById('gwLogsBody').innerHTML=(d.logs||[]).map(l=>
+      `<div class="log-row"><span class="mono">${esc(l.ts)}</span> <strong>[${esc(l.stage)}]</strong> <span>${esc(l.status)}</span> <span class="mono">${esc(l.error_code)}</span> ${esc(l.slot_id)} (${esc(l.package_name)}) — ${esc(l.message)}</div>`
+    ).join('')||'<div style="color:var(--muted)">No gateway logs</div>';
+  }catch(e){console.warn(e)}
+}
 </script>
 </body>
 </html>
