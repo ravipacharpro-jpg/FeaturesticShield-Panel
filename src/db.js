@@ -136,11 +136,15 @@ async function ensureGatewayTables() {
     upstream_aar_url TEXT DEFAULT '',
     encryption_algo VARCHAR(32) DEFAULT 'AES-256-GCM',
     decryption_key_enc TEXT DEFAULT '',
+    key_version INT DEFAULT 1,
+    key_rotated_at TIMESTAMPTZ DEFAULT NOW(),
     target_login_panel_url TEXT NOT NULL,
     active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
   )`;
+  await sql`ALTER TABLE shield_gateway_slots ADD COLUMN IF NOT EXISTS key_version INT DEFAULT 1`;
+  await sql`ALTER TABLE shield_gateway_slots ADD COLUMN IF NOT EXISTS key_rotated_at TIMESTAMPTZ DEFAULT NOW()`;
   await sql`CREATE INDEX IF NOT EXISTS idx_gw_slots_pkg ON shield_gateway_slots(package_name, active)`;
   await sql`CREATE TABLE IF NOT EXISTS shield_gateway_logs (
     id BIGSERIAL PRIMARY KEY,

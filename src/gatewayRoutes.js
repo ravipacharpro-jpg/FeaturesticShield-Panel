@@ -17,11 +17,11 @@ module.exports = function registerGatewayRoutes(app, deps) {
       const owner = String(req.query.owner || '').trim();
       const rows = owner
         ? await sql`SELECT slot_id, owner_user, loader_name, package_name, upstream_so_url, upstream_aar_url,
-                    encryption_algo, (decryption_key_enc <> '') AS has_decryption_key,
+                    encryption_algo, (decryption_key_enc <> '') AS has_decryption_key, key_version, key_rotated_at,
                     target_login_panel_url, active, created_at, updated_at
                     FROM shield_gateway_slots WHERE owner_user = ${owner} ORDER BY updated_at DESC`
         : await sql`SELECT slot_id, owner_user, loader_name, package_name, upstream_so_url, upstream_aar_url,
-                    encryption_algo, (decryption_key_enc <> '') AS has_decryption_key,
+                    encryption_algo, (decryption_key_enc <> '') AS has_decryption_key, key_version, key_rotated_at,
                     target_login_panel_url, active, created_at, updated_at
                     FROM shield_gateway_slots ORDER BY updated_at DESC`;
       res.json({ ok: true, slots: rows });
@@ -92,6 +92,25 @@ module.exports = function registerGatewayRoutes(app, deps) {
       if (!rows.length) return res.status(404).json({ ok: false, error: 'Slot not found' });
       await audit(req.admin.username, 'GATEWAY_SLOT_TOGGLE', `slot=${slotId} active=${rows[0].active}`, req);
       res.json({ ok: true, slot_id: rows[0].slot_id, active: rows[0].active });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post('/api/gateway/slots/:slotId/rotate-key', requireAuth, async (req, res) => {
+    try {
+      const slotId = String(req.params.slotId || '').trim().toLowerCase();
+      const newKey = String(req.body?.decryption_key || '').trim();
+      if (!newKey || newKey.length < 16) {
+        return res.status(400).json({ ok: false, error: 'decryption_key (min 16 chars) is required for rotation' });
+      }
+      const encKey = encryptKeyAtRest(newKey, SESSION_SECRET);
+      const rows = await sql`UPDATE shield_gateway_slots
+        SET decryption_key_enc = ${encKey}, key_version = COALESCE(key_version, 1) + 1, key_rotated_at = NOW(), updated_at = NOW()
+        WHERE slot_id = ${slotId} RETURNING slot_id, key_version, key_rotated_at`;
+      if (!rows.length) return res.status(404).json({ ok: false, error: 'Slot not found' });
+      await audit(req.admin.username, 'GATEWAY_KEY_ROTATE', `slot=${slotId} key_version=${rows[0].key_version}`, req);
+      res.json({ ok: true, slot_id: rows[0].slot_id, key_version: rows[0].key_version, key_rotated_at: rows[0].key_rotated_at });
     } catch (e) {
       res.status(500).json({ ok: false, error: e.message });
     }
@@ -227,6 +246,7 @@ module.exports = function registerGatewayRoutes(app, deps) {
           so_url: slot.upstream_so_url ? `/api/gateway/payload/${slot.slot_id}?type=so` : null,
           aar_url: slot.upstream_aar_url ? `/api/gateway/payload/${slot.slot_id}?type=aar` : null,
           algorithm: slot.encryption_algo,
+          key_version: slot.key_version || 1,
           decryption_key: plainDecryptionKey
         },
         vendor_meta: normalized.vendorMeta

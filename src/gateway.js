@@ -91,36 +91,56 @@ function isTlsRequest(req) {
 
 /**
  * Normalizes heterogeneous vendor login panel responses into a single standard decision.
+ * Strictly FAIL-CLOSED: any unmapped, non-JSON, or ambiguous response is rejected.
  */
 function normalizeVendorResponse(httpStatus, rawBody) {
-  let data = rawBody;
-  if (typeof rawBody === 'string') {
-    try { data = JSON.parse(rawBody); } catch { data = { raw: rawBody }; }
-  }
-  if (!data || typeof data !== 'object') {
+  if (httpStatus < 200 || httpStatus >= 300) {
     return {
-      approved: httpStatus >= 200 && httpStatus < 300,
-      message: httpStatus >= 200 && httpStatus < 300 ? 'Approved' : `Upstream HTTP ${httpStatus}`,
-      vendorMeta: { raw_status: httpStatus }
+      approved: false,
+      message: `Vendor panel rejected (HTTP ${httpStatus})`,
+      vendorMeta: { raw_status: httpStatus, expiry: null, plan: null }
     };
   }
 
-  const truthy = v => v === true || v === 1 || v === '1' || String(v).toLowerCase() === 'true' || String(v).toLowerCase() === 'ok' || String(v).toLowerCase() === 'success' || String(v).toLowerCase() === 'valid';
-  const falsy = v => v === false || v === 0 || v === '0' || String(v).toLowerCase() === 'false' || String(v).toLowerCase() === 'error' || String(v).toLowerCase() === 'invalid' || String(v).toLowerCase() === 'denied';
-
-  let approved = false;
-  if (httpStatus >= 200 && httpStatus < 300) {
-    if ('ok' in data) approved = truthy(data.ok);
-    else if ('valid' in data) approved = truthy(data.valid);
-    else if ('success' in data) approved = truthy(data.success);
-    else if ('authorized' in data) approved = truthy(data.authorized);
-    else if ('status' in data) approved = truthy(data.status) && !falsy(data.status);
-    else if ('error' in data && data.error) approved = false;
-    else approved = true;
+  let data = rawBody;
+  if (typeof rawBody === 'string') {
+    try {
+      data = JSON.parse(rawBody);
+    } catch {
+      return {
+        approved: false,
+        message: 'Unrecognized non-JSON vendor response',
+        vendorMeta: { raw_status: httpStatus, expiry: null, plan: null }
+      };
+    }
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return {
+      approved: false,
+      message: 'Unmapped vendor response structure',
+      vendorMeta: { raw_status: httpStatus, expiry: null, plan: null }
+    };
   }
 
-  const inner = (data.data && typeof data.data === 'object') ? data.data : data;
-  const message = String(data.message || data.msg || data.reason || data.error || (approved ? 'Authentication approved' : `Rejected (HTTP ${httpStatus})`)).slice(0, 300);
+  const truthy = v => v === true || v === 1 || v === '1' || /^(true|ok|success|valid|approved)$/i.test(String(v).trim());
+  const falsy = v => v === false || v === 0 || v === '0' || /^(false|error|invalid|denied|rejected|expired|banned)$/i.test(String(v).trim());
+
+  let recognized = false;
+  let approved = false;
+  if ('ok' in data) { recognized = true; approved = truthy(data.ok) && !falsy(data.ok); }
+  else if ('valid' in data) { recognized = true; approved = truthy(data.valid) && !falsy(data.valid); }
+  else if ('success' in data) { recognized = true; approved = truthy(data.success) && !falsy(data.success); }
+  else if ('authorized' in data) { recognized = true; approved = truthy(data.authorized) && !falsy(data.authorized); }
+  else if ('status' in data) { recognized = true; approved = truthy(data.status) && !falsy(data.status); }
+
+  if (!recognized || ('error' in data && data.error)) {
+    approved = false;
+  }
+
+  const inner = (data.data && typeof data.data === 'object' && !Array.isArray(data.data)) ? data.data : data;
+  const message = recognized
+    ? String(data.message || data.msg || data.reason || (approved ? 'Authentication approved' : 'Authentication rejected')).slice(0, 200)
+    : 'Unmapped vendor response format (fail-closed)';
 
   return {
     approved,
@@ -128,8 +148,7 @@ function normalizeVendorResponse(httpStatus, rawBody) {
     vendorMeta: {
       raw_status: httpStatus,
       expiry: inner.expiry || inner.expires_at || inner.exp || data.expiry || null,
-      plan: inner.plan || inner.tier || data.plan || null,
-      vendor_token: inner.token || data.token || null
+      plan: inner.plan || inner.tier || data.plan || null
     }
   };
 }

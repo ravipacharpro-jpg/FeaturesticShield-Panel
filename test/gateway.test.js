@@ -32,12 +32,19 @@ test('validateHttpsUrl blocks SSRF and non-HTTPS URLs', () => {
   assert.throws(() => validateHttpsUrl('https://localhost:3000/api'));
 });
 
-test('normalizeVendorResponse standardizes heterogeneous vendor formats', () => {
-  assert.equal(normalizeVendorResponse(200, { ok: true, data: { plan: 'pro' } }).approved, true);
+test('normalizeVendorResponse standardizes heterogeneous vendor formats & fails closed on unmapped', () => {
+  const okRes = normalizeVendorResponse(200, { ok: true, data: { plan: 'pro', token: 'secret-vendor-tok' } });
+  assert.equal(okRes.approved, true);
+  assert.equal(okRes.vendorMeta.vendor_token, undefined); // no raw vendor token leak
   assert.equal(normalizeVendorResponse(200, { status: 'success', expiry: '2027-01-01' }).vendorMeta.expiry, '2027-01-01');
   assert.equal(normalizeVendorResponse(200, { valid: 1 }).approved, true);
   assert.equal(normalizeVendorResponse(200, { authorized: false, message: 'Expired' }).approved, false);
   assert.equal(normalizeVendorResponse(403, { error: 'Banned key' }).approved, false);
+  // Fail-closed on unmapped / non-JSON / weird responses
+  assert.equal(normalizeVendorResponse(200, { unexpected_field: true }).approved, false);
+  assert.equal(normalizeVendorResponse(200, '<html>502 Bad Gateway</html>').approved, false);
+  assert.equal(normalizeVendorResponse(200, [1, 2, 3]).approved, false);
+  assert.equal(normalizeVendorResponse(200, {}).approved, false);
 });
 
 test('Gateway reverse proxy end-to-end flow (slot CRUD, auth, payload, toggle)', async () => {
@@ -75,6 +82,14 @@ test('Gateway reverse proxy end-to-end flow (slot CRUD, auth, payload, toggle)',
       if (!s) return [];
       s.active = !s.active;
       return [{ slot_id: s.slot_id, active: s.active }];
+    }
+    if (q.startsWith('UPDATE shield_gateway_slots SET decryption_key_enc =')) {
+      const s = slots.get(values[1]);
+      if (!s) return [];
+      s.decryption_key_enc = values[0];
+      s.key_version = (s.key_version || 1) + 1;
+      s.key_rotated_at = new Date().toISOString();
+      return [{ slot_id: s.slot_id, key_version: s.key_version, key_rotated_at: s.key_rotated_at }];
     }
     if (q.startsWith('FROM shield_bans')) return [];
     if (q.startsWith('INSERT INTO shield_gateway_logs')) {
@@ -198,6 +213,22 @@ test('Gateway reverse proxy end-to-end flow (slot CRUD, auth, payload, toggle)',
     });
     assert.equal(disabledRes.status, 403);
     assert.equal((await disabledRes.json()).code, 'GW_SLOT_DISABLED');
+
+    // 5. Invalid ticket on payload endpoint -> 401 GW_INVALID_TICKET
+    const badTicketRes = await fetch(`${baseUrl}/api/gateway/payload/alpha?type=so`, {
+      headers: { Authorization: 'Bearer invalid.ticket' }
+    });
+    assert.equal(badTicketRes.status, 401);
+    assert.equal((await badTicketRes.json()).code, 'GW_INVALID_TICKET');
+
+    // 6. Key rotation -> increments key_version & updates encrypted key
+    const rotRes = await fetch(`${baseUrl}/api/gateway/slots/alpha/rotate-key`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decryption_key: 'cafebabecafebabecafebabecafebabe' })
+    });
+    assert.equal(rotRes.status, 200);
+    assert.equal((await rotRes.json()).key_version, 2);
   } finally {
     srv.close();
   }
