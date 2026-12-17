@@ -50,6 +50,12 @@ async function initDb() {
     if (probe[0]?.tbl) {
       await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS connect_secret TEXT DEFAULT ''`;
       await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS owner_telegram_id TEXT DEFAULT ''`;
+      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS upstream_aar_url TEXT DEFAULT ''`;
+      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS encryption_algo VARCHAR(32) DEFAULT 'AES-256-GCM'`;
+      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS decryption_key_enc TEXT DEFAULT ''`;
+      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS key_version INT DEFAULT 1`;
+      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS key_rotated_at TIMESTAMPTZ DEFAULT NOW()`;
+      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS active BOOLEAN DEFAULT TRUE`;
       await sql`CREATE TABLE IF NOT EXISTS shield_bot_sessions (
         telegram_id TEXT PRIMARY KEY,
         selected_slug TEXT DEFAULT '',
@@ -78,6 +84,12 @@ async function initDb() {
       connect_secret TEXT DEFAULT '',
       so_url TEXT DEFAULT '',
       so_url2 TEXT DEFAULT '',
+      upstream_aar_url TEXT DEFAULT '',
+      encryption_algo VARCHAR(32) DEFAULT 'AES-256-GCM',
+      decryption_key_enc TEXT DEFAULT '',
+      key_version INT DEFAULT 1,
+      key_rotated_at TIMESTAMPTZ DEFAULT NOW(),
+      active BOOLEAN DEFAULT TRUE,
       sock_url TEXT DEFAULT '',
       update_url TEXT DEFAULT '',
       update_version VARCHAR(32) DEFAULT '1.0.0',

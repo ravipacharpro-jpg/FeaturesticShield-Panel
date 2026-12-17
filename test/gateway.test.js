@@ -52,44 +52,33 @@ test('Gateway reverse proxy end-to-end flow (slot CRUD, auth, payload, toggle)',
   const slots = new Map();
   const gwLogs = [];
 
-  // Minimal SQL tagged-template mock for gatewayRoutes
+  // Minimal SQL tagged-template mock for unified shield_loaders + gatewayRoutes
   async function sql(strings, ...values) {
     const q = strings.join('?').replace(/\s+/g, ' ').trim();
-    if (q.startsWith('INSERT INTO shield_gateway_slots')) {
-      const [slotId, ownerUser, loaderName, pkg, soUrl, aarUrl, algo, encKey, loginUrl, active] = values;
-      slots.set(slotId, {
-        slot_id: slotId, owner_user: ownerUser, loader_name: loaderName, package_name: pkg,
-        upstream_so_url: soUrl, upstream_aar_url: aarUrl, encryption_algo: algo,
-        decryption_key_enc: encKey, target_login_panel_url: loginUrl, active
-      });
-      return [];
-    }
-    if (q.includes('FROM shield_gateway_slots WHERE slot_id =')) {
+    if (q.includes('FROM shield_loaders WHERE slug =')) {
       const s = slots.get(values[0]);
       return s ? [s] : [];
     }
-    if (q.includes('FROM shield_gateway_slots WHERE package_name =')) {
+    if (q.includes('FROM shield_loaders WHERE package_name =')) {
       for (const s of slots.values()) {
         if (s.package_name === values[0]) return [s];
       }
       return [];
     }
-    if (q.includes('FROM shield_gateway_slots ORDER BY')) {
-      return [...slots.values()].map(s => ({ ...s, has_decryption_key: Boolean(s.decryption_key_enc) }));
+    if (q.includes('FROM shield_loaders ORDER BY')) {
+      return [...slots.values()].map(s => ({
+        slot_id: s.slug, owner_user: s.owner_telegram_id, loader_name: s.name,
+        package_name: s.package_name, has_decryption_key: Boolean(s.decryption_key_enc),
+        active: s.active
+      }));
     }
-    if (q.startsWith('UPDATE shield_gateway_slots SET active = NOT active')) {
-      const s = slots.get(values[0]);
-      if (!s) return [];
-      s.active = !s.active;
-      return [{ slot_id: s.slot_id, active: s.active }];
-    }
-    if (q.startsWith('UPDATE shield_gateway_slots SET decryption_key_enc =')) {
+    if (q.startsWith('UPDATE shield_loaders SET decryption_key_enc =')) {
       const s = slots.get(values[1]);
       if (!s) return [];
       s.decryption_key_enc = values[0];
       s.key_version = (s.key_version || 1) + 1;
       s.key_rotated_at = new Date().toISOString();
-      return [{ slot_id: s.slot_id, key_version: s.key_version, key_rotated_at: s.key_rotated_at }];
+      return [{ slot_id: s.slug, key_version: s.key_version, key_rotated_at: s.key_rotated_at }];
     }
     if (q.startsWith('FROM shield_bans')) return [];
     if (q.startsWith('INSERT INTO shield_gateway_logs')) {
@@ -172,23 +161,20 @@ test('Gateway reverse proxy end-to-end flow (slot CRUD, auth, payload, toggle)',
   const baseUrl = `http://127.0.0.1:${srv.address().port}`;
 
   try {
-    // 1. Create slot
-    const createRes = await fetch(`${baseUrl}/api/gateway/slots`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        slot_id: 'alpha',
-        owner_user: 'ravi',
-        loader_name: 'AlphaLoader',
-        package_name: 'com.alpha.loader',
-        upstream_so_url: 'https://github.com/example/repo/raw/main/libalpha.so',
-        encryption_algo: 'AES-256-GCM',
-        decryption_key: 'deadbeefdeadbeefdeadbeefdeadbeef',
-        target_login_panel_url: 'https://vendor.example.com/api/verify',
-        active: true
-      })
+    // 1. Seed unified shield_loaders slot
+    slots.set('alpha', {
+      slug: 'alpha',
+      owner_telegram_id: 'ravi',
+      name: 'AlphaLoader',
+      package_name: 'com.alpha.loader',
+      so_url: 'https://github.com/example/repo/raw/main/libalpha.so',
+      upstream_aar_url: '',
+      encryption_algo: 'AES-256-GCM',
+      decryption_key_enc: encryptKeyAtRest('deadbeefdeadbeefdeadbeefdeadbeef', secret),
+      login_panel_url: 'https://vendor.example.com/api/verify',
+      active: true,
+      key_version: 1
     });
-    assert.equal(createRes.status, 200);
 
     // 2. List slots must NOT leak raw decryption key
     const listRes = await (await fetch(`${baseUrl}/api/gateway/slots`)).json();
@@ -204,8 +190,8 @@ test('Gateway reverse proxy end-to-end flow (slot CRUD, auth, payload, toggle)',
     assert.equal(mismatchRes.status, 403);
     assert.equal((await mismatchRes.json()).code, 'GW_PACKAGE_MISMATCH');
 
-    // 4. Toggle slot inactive -> must return 403 GW_SLOT_DISABLED
-    await fetch(`${baseUrl}/api/gateway/slots/alpha/toggle`, { method: 'PATCH' });
+    // 4. Disabled slot -> must return 403 GW_SLOT_DISABLED
+    slots.get('alpha').active = false;
     const disabledRes = await fetch(`${baseUrl}/api/gateway/auth`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

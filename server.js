@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const bcrypt = require('bcryptjs');
 const { sql, initDb } = require('./src/db');
+const { encryptKeyAtRest, ALLOWED_ALGOS } = require('./src/gateway');
 
 const app = express();
 function requireEnv(name) {
@@ -153,7 +154,12 @@ app.get('/api/me', requireAuth, (req, res) => res.json({ user: req.admin }));
 
 app.get('/api/state', requireAuth, async (_req, res) => {
   const [loaders, devices, stats] = await Promise.all([
-    sql`SELECT * FROM shield_loaders ORDER BY slug`,
+    sql`SELECT slug, name, package_name, login_panel_url, sdk_key, connect_secret, so_url, so_url2,
+        upstream_aar_url, encryption_algo, (decryption_key_enc <> '') AS has_decryption_key,
+        key_version, key_rotated_at, COALESCE(active, TRUE) AS active,
+        sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog,
+        owner_telegram_id, updated_at
+        FROM shield_loaders ORDER BY slug`,
     sql`SELECT loader_slug, device_id, note, created_at FROM shield_debug_devices ORDER BY created_at DESC`,
     sql`SELECT ${_logBuffer.length}::int AS logs, (SELECT count(*) FROM shield_audit) AS audits`
   ]);
@@ -177,19 +183,40 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
   const loginUrl = normUrl(b.loginPanelUrl);
   const soUrl = normUrl(b.soUrl);
   const soUrl2 = normUrl(b.soUrl2);
+  const aarUrl = normUrl(b.upstreamAarUrl);
   const sockUrl = normUrl(b.sockUrl, true);
-  if ([loginUrl, soUrl, soUrl2, sockUrl].some(v => v === null)) {
+  if ([loginUrl, soUrl, soUrl2, aarUrl, sockUrl].some(v => v === null)) {
     return res.status(400).json({ error: 'Invalid URL. Use http(s)://, ws(s):// for sock, or a plain domain.' });
   }
   const ownerTgId = String(b.ownerTelegramId || '').trim();
+  const algo = ALLOWED_ALGOS.has(b.encryptionAlgo) ? b.encryptionAlgo : 'AES-256-GCM';
+  const active = b.active === undefined ? true : Boolean(b.active);
+  const plainDecKey = String(b.decryptionKey || '').trim();
+  let encDecKey = '';
+  if (plainDecKey) {
+    encDecKey = encryptKeyAtRest(plainDecKey, SESSION_SECRET);
+  } else {
+    const existing = await sql`SELECT decryption_key_enc FROM shield_loaders WHERE slug = ${slug} LIMIT 1`;
+    encDecKey = existing[0]?.decryption_key_enc || '';
+  }
+
   b.loginPanelUrl = loginUrl; b.soUrl = soUrl; b.soUrl2 = soUrl2; b.sockUrl = sockUrl;
   await sql`
-    INSERT INTO shield_loaders (slug, name, package_name, login_panel_url, sdk_key, connect_secret, so_url, so_url2, sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog, owner_telegram_id, updated_at)
-    VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${String(b.sdkKey || '').slice(0,128)}, ${String(b.connectSecret || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, ${ownerTgId}, NOW())
-    ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=EXCLUDED.sdk_key, connect_secret=EXCLUDED.connect_secret, so_url=EXCLUDED.so_url, so_url2=EXCLUDED.so_url2, sock_url=EXCLUDED.sock_url, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, owner_telegram_id=EXCLUDED.owner_telegram_id, updated_at=NOW()
+    INSERT INTO shield_loaders (slug, name, package_name, login_panel_url, sdk_key, connect_secret, so_url, so_url2, upstream_aar_url, encryption_algo, decryption_key_enc, active, sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog, owner_telegram_id, updated_at)
+    VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${String(b.sdkKey || '').slice(0,128)}, ${String(b.connectSecret || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(aarUrl || '').slice(0,500)}, ${algo}, ${encDecKey}, ${active}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, ${ownerTgId}, NOW())
+    ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=EXCLUDED.sdk_key, connect_secret=EXCLUDED.connect_secret, so_url=EXCLUDED.so_url, so_url2=EXCLUDED.so_url2, upstream_aar_url=EXCLUDED.upstream_aar_url, encryption_algo=EXCLUDED.encryption_algo, decryption_key_enc=EXCLUDED.decryption_key_enc, active=EXCLUDED.active, sock_url=EXCLUDED.sock_url, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, owner_telegram_id=EXCLUDED.owner_telegram_id, updated_at=NOW()
   `;
-  await audit(req.admin.username, 'LOADER_SAVED', slug, req);
-  res.json({ ok: true });
+  await audit(req.admin.username, 'LOADER_SAVED', `${slug} pkg=${pkg} active=${active}`, req);
+  res.json({ ok: true, slug, active });
+});
+
+app.patch('/api/loaders/:slug/toggle', requireAuth, async (req, res) => {
+  const slug = String(req.params.slug || '').trim().toLowerCase();
+  const rows = await sql`UPDATE shield_loaders SET active = NOT COALESCE(active, TRUE), updated_at = NOW()
+    WHERE slug = ${slug} RETURNING slug, active`;
+  if (!rows.length) return res.status(404).json({ error: 'Loader not found' });
+  await audit(req.admin.username, 'LOADER_TOGGLED', `${slug} active=${rows[0].active}`, req);
+  res.json({ ok: true, slug: rows[0].slug, active: rows[0].active });
 });
 
 app.delete('/api/loaders/:slug', requireAuth, async (req, res) => {

@@ -201,7 +201,7 @@
         <div class="nav-section">Operations</div>
         <button class="active" data-tab="overview"><svg class="ico"><use href="#i-grid"/></svg> Overview</button>
         <button data-tab="loaders"><svg class="ico"><use href="#i-box"/></svg> Loaders</button>
-        <button data-tab="gateway"><svg class="ico"><use href="#i-shield"/></svg> Gateway Proxy</button>
+        <button data-tab="configured"><svg class="ico"><use href="#i-shield"/></svg> Configured Loaders</button>
         <div class="nav-section">Security</div>
         <button data-tab="devices"><svg class="ico"><use href="#i-device"/></svg> Debug Devices</button>
         <div class="nav-section">Monitoring</div>
@@ -236,25 +236,37 @@
       </section>
 
       <section data-pane="loaders" class="card">
-        <h2>Configure Loader</h2><div class="sub">Define a loader with its package and credentials. Native payloads are delivered through signed, short-lived links.</div>
+        <h2>Configure Loader</h2><div class="sub">Add or update a loader slot with package binding, upstream .so/.aar GitHub URLs, decryption key, and target login panel URL.</div>
         <div class="grid" style="gap:10px">
-          <input id="f-slug" type="hidden" />
+          <div class="field" style="margin:0"><label>Client / Slot ID (optional)</label><input id="f-slug" type="text" placeholder="auto from package if blank" /></div>
           <div class="field" style="margin:0"><label>Display Name</label><input id="f-name" type="text" placeholder="e.g. Production Loader" /></div>
           <div class="field" style="margin:0"><label>Application Package</label><input id="f-pkg" type="text" placeholder="com.example.loader" /></div>
           <div class="field" style="margin:0"><label>SDK Key</label><input id="f-sdk" type="text" placeholder="LICENSE-KEY" /></div>
-          <div class="field" style="margin:0"><label>Login Panel URL</label><input id="f-login" type="text" placeholder="https://featurestic-key-panel.vercel.app/connect" /></div>
-          <div class="field" style="margin:0"><label>Bot User ID</label><input id="f-tg" type="text" placeholder="8825426992" /></div>
+          <div class="field" style="margin:0"><label>Login Panel URL (Collection Link)</label><input id="f-login" type="text" placeholder="https://featurestic-key-panel.vercel.app/connect" /></div>
+          <div class="field" style="margin:0"><label>Upstream .so URL (GitHub / R2 / HTTPS)</label><input id="f-so" type="text" placeholder="https://github.com/org/repo/raw/main/lib.so" /></div>
+          <div class="field" style="margin:0"><label>Upstream .aar URL (GitHub / HTTPS)</label><input id="f-aar" type="text" placeholder="https://github.com/org/repo/raw/main/sdk.aar" /></div>
+          <div class="field" style="margin:0"><label>Encryption Algorithm</label><select id="f-algo" class="select"><option value="AES-256-GCM">AES-256-GCM</option><option value="ChaCha20-Poly1305">ChaCha20-Poly1305</option></select></div>
+          <div class="field" style="margin:0"><label>Decryption Key</label><input id="f-deckey" type="password" placeholder="Leave blank to keep existing key" /></div>
+          <div class="field" style="margin:0"><label>Bot / Owner User ID</label><input id="f-tg" type="text" placeholder="8825426992" /></div>
         </div>
         <div class="row" style="margin:12px 0;gap:16px">
+          <label class="row" style="text-transform:none;letter-spacing:0;font-size:12px"><input id="f-active" type="checkbox" checked /> Active (Gateway Enabled)</label>
           <label class="row" style="text-transform:none;letter-spacing:0;font-size:12px"><input id="f-tamper" type="checkbox" checked /> Block on tamper</label>
           <label class="row" style="text-transform:none;letter-spacing:0;font-size:12px"><input id="f-watch" type="checkbox" checked /> Watchdog</label>
         </div>
-        <button class="btn icon-btn" id="saveLoader"><svg class="ico"><use href="#i-check"/></svg> Save Loader</button>
+        <div class="row">
+          <button class="btn icon-btn" id="saveLoader"><svg class="ico"><use href="#i-check"/></svg> Save Loader</button>
+          <button class="btn sec sm" type="button" onclick="resetLoaderForm()">New / Clear</button>
+        </div>
       </section>
 
-      <section data-pane="loaders" class="card">
-        <h2>Configured Loaders</h2><div class="sub">Downloads served only via signed tickets</div>
-        <div class="tw"><table><thead><tr><th>Loader Name</th><th>Package</th><th>SDK Key</th><th>Bot User ID</th><th>Tamper Guard</th><th>Actions</th></tr></thead><tbody id="loadersBody"></tbody></table></div>
+      <section data-pane="configured" class="card">
+        <h2>Configured Loaders</h2><div class="sub">All configured loader slots, gateway status, and signed payload controls</div>
+        <div class="tw"><table><thead><tr><th>Slot / Name</th><th>Package</th><th>Algo / Key</th><th>Status</th><th>Tamper Guard</th><th>Actions</th></tr></thead><tbody id="loadersBody"></tbody></table></div>
+      </section>
+      <section data-pane="configured" class="card">
+        <div class="section-head"><div><h2>Gateway Proxy Logs</h2><div class="sub">Stage-by-stage auth, key release, and payload proxy events</div></div><button class="btn sec sm" onclick="loadGatewayLogs()">Refresh</button></div>
+        <div class="log" id="gwLogsBody"></div>
       </section>
 
       <section data-pane="devices" class="card">
@@ -298,36 +310,6 @@
         <h2>Audit Trail</h2><div class="sub">Admin + cross-panel actions (via internal API)</div>
         <div class="log" id="auditBody"></div>
       </section>
-
-      <section data-pane="gateway" class="card">
-        <h2>Central Gateway Slot Management</h2>
-        <div class="sub">Multi-tenant reverse proxy slots: package binding, GitHub .so/.aar upstreams, encrypted keys, and vendor login URL</div>
-        <div class="grid2" style="margin-bottom:10px">
-          <input id="gwSlotId" placeholder="Slot ID (e.g. client-alpha)">
-          <input id="gwOwner" placeholder="Owner User / Tenant (e.g. ravi)">
-          <input id="gwLoaderName" placeholder="Loader Name (e.g. AlphaLoader)">
-          <input id="gwPkgName" placeholder="Package Name (e.g. com.alpha.loader)">
-          <input id="gwSoUrl" placeholder="Upstream .so GitHub HTTPS URL">
-          <input id="gwAarUrl" placeholder="Upstream .aar GitHub HTTPS URL">
-          <select id="gwAlgo"><option value="AES-256-GCM">AES-256-GCM</option><option value="ChaCha20-Poly1305">ChaCha20-Poly1305</option></select>
-          <input id="gwDecKey" type="password" placeholder="Decryption Key (leave blank to keep existing)">
-        </div>
-        <div class="row" style="margin-bottom:14px">
-          <input id="gwLoginUrl" placeholder="Target Login Panel URL (https://...)" style="flex:1">
-          <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input id="gwActive" type="checkbox" checked> Active</label>
-          <button class="btn" onclick="saveGatewaySlot()">Save Slot</button>
-        </div>
-        <div style="overflow:auto">
-          <table>
-            <thead><tr><th>Slot / Owner</th><th>Package</th><th>Algo / Key</th><th>Login Panel</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody id="gwSlotsBody"></tbody>
-          </table>
-        </div>
-      </section>
-      <section data-pane="gateway" class="card">
-        <div class="section-head"><div><h2>Gateway Proxy Logs</h2><div class="sub">Stage-by-stage auth, key release, and payload proxy events</div></div><button class="btn sec sm" onclick="loadGatewayLogs()">Refresh</button></div>
-        <div class="log" id="gwLogsBody"></div>
-      </section>
     </main>
   </div>
 </div>
@@ -367,33 +349,65 @@ async function boot(){
   document.getElementById('sShield').textContent=loaders.filter(l=>l.block_on_tamper).length;
   document.getElementById('sDevices').textContent=(d.debugDevices||[]).length;
   document.getElementById('sLogs').textContent=d.stats?.logs||0;
-  renderLoaders();renderDevices(d.debugDevices||[]);loadLogs();loadAudit();loadGatewaySlots();loadGatewayLogs();applyTab('overview');
+  renderLoaders();renderDevices(d.debugDevices||[]);loadLogs();loadAudit();loadGatewayLogs();applyTab('overview');
 }
 function renderLoaders(){
   document.getElementById('loadersBody').innerHTML=loaders.map(l=>`
-    <tr><td><strong>${esc(l.slug)}</strong><div style="color:var(--muted);font-size:11px">${esc(l.name)}</div></td>
-    <td>${esc(l.package_name)}</td><td class="mono">${esc(l.sdk_key||'-')}</td>
-    <td class="mono">${esc(l.owner_telegram_id||'-')}</td>
+    <tr><td><strong>${esc(l.slug)}</strong><div style="color:var(--muted);font-size:11px">${esc(l.name)}${l.owner_telegram_id?' · '+esc(l.owner_telegram_id):''}</div></td>
+    <td class="mono">${esc(l.package_name)}</td>
+    <td class="mono">${esc(l.encryption_algo||'AES-256-GCM')} · ${l.has_decryption_key?'KEY SET':'NO KEY'}</td>
+    <td><span class="pill ${l.active!==false?'':'off'}">${l.active!==false?'ACTIVE':'DISABLED'}</span></td>
     <td><span class="pill ${l.block_on_tamper?'':'off'}">${l.block_on_tamper?'ENFORCED':'MONITOR'}</span></td>
-    <td><div class="row"><button class="btn sec sm" data-edit="${esc(l.slug)}">Edit</button>
-    <button class="btn sec sm" data-ticket="${esc(l.slug)}">SO Link</button>
-    <button class="btn dgr sm" data-del="${esc(l.slug)}">Delete</button></div></td></tr>`).join('')||'<tr><td colspan="6" style="color:var(--muted)">No loaders configured.</td></tr>';
+    <td><div class="row">
+      <button class="btn sec sm" data-edit="${esc(l.slug)}">Edit</button>
+      <button class="btn sec sm" onclick="toggleLoader('${esc(l.slug)}')">${l.active!==false?'Disable':'Enable'}</button>
+      <button class="btn sec sm" data-ticket="${esc(l.slug)}">SO Link</button>
+      <button class="btn dgr sm" data-del="${esc(l.slug)}">Delete</button>
+    </div></td></tr>`).join('')||'<tr><td colspan="6" style="color:var(--muted)">No loaders configured.</td></tr>';
+}
+function resetLoaderForm(){
+  for(const id of ['f-slug','f-name','f-pkg','f-sdk','f-login','f-so','f-aar','f-deckey','f-tg'])document.getElementById(id).value='';
+  document.getElementById('f-algo').value='AES-256-GCM';
+  document.getElementById('f-active').checked=true;
+  document.getElementById('f-tamper').checked=true;
+  document.getElementById('f-watch').checked=true;
 }
 function editLoader(slug){
   const l=loaders.find(x=>x.slug===slug);if(!l)return;
-  for(const [k,v] of Object.entries({'f-slug':l.slug,'f-name':l.name,'f-pkg':l.package_name,'f-sdk':l.sdk_key,'f-login':l.login_panel_url,'f-tg':l.owner_telegram_id}))document.getElementById(k).value=v||'';
-  document.getElementById('f-tamper').checked=!!l.block_on_tamper;document.getElementById('f-watch').checked=!!l.enable_watchdog;
-  document.querySelector('[data-pane=loaders]').scrollIntoView({behavior:'smooth'});
+  for(const [k,v] of Object.entries({'f-slug':l.slug,'f-name':l.name,'f-pkg':l.package_name,'f-sdk':l.sdk_key,'f-login':l.login_panel_url,'f-so':l.so_url,'f-aar':l.upstream_aar_url,'f-tg':l.owner_telegram_id}))document.getElementById(k).value=v||'';
+  document.getElementById('f-algo').value=l.encryption_algo||'AES-256-GCM';
+  document.getElementById('f-deckey').value='';
+  document.getElementById('f-active').checked=l.active!==false;
+  document.getElementById('f-tamper').checked=!!l.block_on_tamper;
+  document.getElementById('f-watch').checked=!!l.enable_watchdog;
+  applyTab('loaders');
+  document.querySelector('[data-pane=loaders]')?.scrollIntoView({behavior:'smooth'});
+}
+async function toggleLoader(slug){
+  try{await api('/api/loaders/'+encodeURIComponent(slug)+'/toggle',{method:'PATCH'});toast('Loader status updated');await boot();applyTab('configured');}
+  catch(e){toast(e.message)}
 }
 async function saveLoader(){
   const g=id=>document.getElementById(id).value.trim();
   const pkg=g('f-pkg');
-  // Slug is an internal ID derived from the package name (hidden from UI).
-  // Keep existing slug when editing; auto-generate for new loaders.
-  let slug=g('f-slug');
+  let slug=g('f-slug').toLowerCase().replace(/[^a-z0-9_-]/g,'');
   if(!slug && pkg) slug=pkg.split('.').filter(Boolean).slice(-2).join('-').toLowerCase().replace(/[^a-z0-9_-]/g,'')||'loader';
-  const b={slug:slug,name:g('f-name')||slug,packageName:pkg,sdkKey:g('f-sdk'),loginPanelUrl:g('f-login'),ownerTelegramId:g('f-tg'),blockOnTamper:document.getElementById('f-tamper').checked,enableWatchdog:document.getElementById('f-watch').checked};
-  try{await api('/api/loaders',{method:'POST',body:JSON.stringify(b)});toast('Loader saved');await boot()}
+  const b={
+    slug:slug,
+    name:g('f-name')||slug,
+    packageName:pkg,
+    sdkKey:g('f-sdk'),
+    loginPanelUrl:g('f-login'),
+    soUrl:g('f-so'),
+    upstreamAarUrl:g('f-aar'),
+    encryptionAlgo:document.getElementById('f-algo').value,
+    decryptionKey:g('f-deckey'),
+    ownerTelegramId:g('f-tg'),
+    active:document.getElementById('f-active').checked,
+    blockOnTamper:document.getElementById('f-tamper').checked,
+    enableWatchdog:document.getElementById('f-watch').checked
+  };
+  try{await api('/api/loaders',{method:'POST',body:JSON.stringify(b)});resetLoaderForm();toast('Loader saved');await boot();applyTab('configured');}
   catch(e){toast(e.message)}
 }
 async function soTicket(slug){
@@ -502,49 +516,6 @@ document.getElementById('addDev').addEventListener('click',async()=>{
   catch(e){toast(e.message)}
 });
 if(token)boot().catch(()=>logout());
-async function loadGatewaySlots(){
-  try{
-    const d=await api('/api/gateway/slots');
-    const rows=d.slots||[];
-    document.getElementById('gwSlotsBody').innerHTML=rows.map(s=>`
-      <tr>
-        <td><strong>${esc(s.slot_id)}</strong><div style="color:var(--muted);font-size:11px">${esc(s.owner_user)} · ${esc(s.loader_name)}</div></td>
-        <td class="mono">${esc(s.package_name)}</td>
-        <td class="mono">${esc(s.encryption_algo)} · ${s.has_decryption_key?'SET':'NONE'}</td>
-        <td class="mono" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(s.target_login_panel_url)}</td>
-        <td><span class="badge">${s.active?'ACTIVE':'DISABLED'}</span></td>
-        <td class="row">
-          <button class="btn sec sm" onclick="toggleGatewaySlot('${esc(s.slot_id)}')">${s.active?'Disable':'Enable'}</button>
-          <button class="btn sec sm" onclick="delGatewaySlot('${esc(s.slot_id)}')">Delete</button>
-        </td>
-      </tr>`).join('')||'<tr><td colspan="6" style="color:var(--muted)">No gateway slots yet</td></tr>';
-  }catch(e){console.warn(e)}
-}
-async function saveGatewaySlot(){
-  try{
-    await api('/api/gateway/slots',{method:'POST',body:JSON.stringify({
-      slot_id:document.getElementById('gwSlotId').value,
-      owner_user:document.getElementById('gwOwner').value,
-      loader_name:document.getElementById('gwLoaderName').value,
-      package_name:document.getElementById('gwPkgName').value,
-      upstream_so_url:document.getElementById('gwSoUrl').value,
-      upstream_aar_url:document.getElementById('gwAarUrl').value,
-      encryption_algo:document.getElementById('gwAlgo').value,
-      decryption_key:document.getElementById('gwDecKey').value,
-      target_login_panel_url:document.getElementById('gwLoginUrl').value,
-      active:document.getElementById('gwActive').checked
-    })});
-    document.getElementById('gwDecKey').value='';
-    toast('Gateway slot saved');
-    await loadGatewaySlots();
-  }catch(e){toast(e.message)}
-}
-async function toggleGatewaySlot(id){
-  try{await api('/api/gateway/slots/'+encodeURIComponent(id)+'/toggle',{method:'PATCH'});toast('Slot toggled');await loadGatewaySlots();}catch(e){toast(e.message)}
-}
-async function delGatewaySlot(id){
-  try{await api('/api/gateway/slots/'+encodeURIComponent(id),{method:'DELETE'});toast('Slot deleted');await loadGatewaySlots();}catch(e){toast(e.message)}
-}
 async function loadGatewayLogs(){
   try{
     const d=await api('/api/gateway/logs?limit=80');
