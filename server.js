@@ -475,6 +475,77 @@ app.get('/api/audit', requireAuth, async (req, res) => {
   res.json({ audit: rows });
 });
 
+app.delete('/api/audit', requireAuth, async (req, res) => {
+  await sql`TRUNCATE TABLE shield_audit RESTART IDENTITY`;
+  await audit(req.admin.username, 'AUDIT_CLEARED', 'Audit trail cleared by admin', req);
+  res.json({ ok: true });
+});
+
+app.get('/api/brand', async (_req, res) => {
+  try {
+    const rows = await sql`SELECT value FROM shield_settings WHERE key = 'panel_name' LIMIT 1`;
+    res.json({ panel_name: rows[0]?.value || 'FeaturesticShield' });
+  } catch {
+    res.json({ panel_name: 'FeaturesticShield' });
+  }
+});
+
+app.get('/api/settings', requireAuth, async (req, res) => {
+  const rows = await sql`SELECT key, value FROM shield_settings`;
+  const settings = {};
+  for (const r of rows) settings[r.key] = r.value;
+  res.json({
+    ok: true,
+    panel_name: settings.panel_name || 'FeaturesticShield',
+    username: req.admin.username
+  });
+});
+
+app.post('/api/settings', requireAuth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const panelName = String(b.panel_name || '').trim().slice(0, 64);
+    const newUsername = String(b.new_username || '').trim().slice(0, 64);
+    const currentPassword = String(b.current_password || '');
+    const newPassword = String(b.new_password || '');
+
+    if (panelName) {
+      await sql`INSERT INTO shield_settings (key, value, updated_at) VALUES ('panel_name', ${panelName}, NOW())
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`;
+      await audit(req.admin.username, 'PANEL_RENAMED', panelName, req);
+    }
+
+    let activeUser = req.admin.username;
+    let nextToken = '';
+
+    if (newPassword || (newUsername && newUsername !== req.admin.username)) {
+      const admins = await sql`SELECT * FROM shield_admins WHERE username = ${req.admin.username} LIMIT 1`;
+      if (!admins.length) return res.status(404).json({ error: 'Admin account not found' });
+      if (!currentPassword || !(await bcrypt.compare(currentPassword, admins[0].password_hash))) {
+        return res.status(401).json({ error: 'Current password is required and must match' });
+      }
+      if (newUsername && newUsername !== req.admin.username) {
+        const exists = await sql`SELECT 1 FROM shield_admins WHERE username = ${newUsername} LIMIT 1`;
+        if (exists.length) return res.status(409).json({ error: 'Username already exists' });
+        await sql`UPDATE shield_admins SET username = ${newUsername} WHERE id = ${admins[0].id}`;
+        await audit(newUsername, 'ADMIN_USERNAME_CHANGED', `${req.admin.username} -> ${newUsername}`, req);
+        activeUser = newUsername;
+      }
+      if (newPassword) {
+        if (newPassword.length < 6) return res.status(400).json({ error: 'New password must be at least 6 characters' });
+        const hash = await bcrypt.hash(newPassword, 12);
+        await sql`UPDATE shield_admins SET password_hash = ${hash} WHERE username = ${activeUser}`;
+        await audit(activeUser, 'ADMIN_PASSWORD_CHANGED', 'Password updated', req);
+      }
+      nextToken = makeSession(activeUser);
+    }
+
+    res.json({ ok: true, panel_name: panelName || undefined, username: activeUser, token: nextToken || undefined });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // ---- Telegram Bot (@FeaturesticInjectorbot) + Cloudflare R2 payload delivery ----
 const TG_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TG_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || '';

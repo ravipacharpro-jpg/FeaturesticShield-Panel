@@ -181,6 +181,11 @@ async function ensureGatewayTables() {
     last_used_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ DEFAULT NOW()
   )`;
+  await sql`CREATE TABLE IF NOT EXISTS shield_settings (
+    key VARCHAR(64) PRIMARY KEY,
+    value TEXT DEFAULT '',
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+  )`;
 }
 
 module.exports = { sql, initDb, pool };
