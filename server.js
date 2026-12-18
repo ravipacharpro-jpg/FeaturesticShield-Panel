@@ -268,7 +268,7 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
   `;
   await audit(req.admin.username, 'LOADER_SAVED', `${slug} pkg=${pkg} active=${active}`, req);
   require('./src/gatewayRoutes').invalidateSlotCache();
-  require('./src/gatewayRoutes').syncSlotsToR2(sql, SESSION_SECRET).catch(() => {});
+  await require('./src/gatewayRoutes').syncSlotsToR2(sql, SESSION_SECRET);
   res.json({ ok: true, slug, active });
 });
 
