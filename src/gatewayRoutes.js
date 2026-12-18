@@ -11,6 +11,27 @@ const {
 module.exports = function registerGatewayRoutes(app, deps) {
   const { sql, requireAuth, rateLimit, audit, ticket, readTicket, SESSION_SECRET, deviceIdFrom } = deps;
 
+  // Enforce HSTS on all gateway endpoints
+  if (typeof app.use === 'function') {
+    app.use('/api/gateway', (_req, res, next) => {
+      res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+      next();
+    });
+  }
+
+  // Public SPKI SHA-256 pinset metadata for loader verification
+  app.get('/api/gateway/tls-pins', (_req, res) => {
+    res.json({
+      ok: true,
+      host: 'featurestic-shield-panel.vercel.app',
+      pins_sha256: [
+        'ED02jY6POswcMjticCshf50ywurppjVGa00Y+Oqf8ho=',
+        'yDu9og255NN5GEf+Bwa9rTrqFQ0EydZ0r1FCh9TdAW4=',
+        'hxqRlPTu1bMS/0DITB1SSu0vd4u/8l8TjPgfaAp63Gc='
+      ]
+    });
+  });
+
   // ===== Unified Slot Management (backed by shield_loaders) =====
   app.get('/api/gateway/slots', requireAuth, async (req, res) => {
     try {
