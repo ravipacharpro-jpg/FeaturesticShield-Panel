@@ -16,9 +16,46 @@ const bansCache = { ts: 0, byDevice: new Map() };
 const SLOT_CACHE_TTL_MS = 60 * 1000;
 const BANS_CACHE_TTL_MS = 30 * 1000;
 const VERBOSE_GW_LOGS = process.env.GATEWAY_VERBOSE_LOGS === '1';
+const SO_CDN_BASE = 'https://featurestic-b2-cdn.featurestic-cdn.workers.dev';
+const R2_SLOTS_OBJ = 'so/_config/slots.v1.enc';
 
 function invalidateSlotCache() {
   slotCache.clear();
+}
+
+async function syncSlotsToR2(sql, secret) {
+  const fsSecret = process.env.FS_UPLOAD_SECRET || '';
+  if (!fsSecret || !secret) return false;
+  try {
+    const rows = await sql`SELECT * FROM shield_loaders`;
+    const enc = encryptKeyAtRest(JSON.stringify(rows), secret);
+    const r = await fetch(`${SO_CDN_BASE}/internal/fs-upload?p=${encodeURIComponent(R2_SLOTS_OBJ)}`, {
+      method: 'PUT',
+      headers: { 'x-fs-secret': fsSecret, 'Content-Type': 'text/plain' },
+      body: enc,
+      signal: AbortSignal.timeout(8000)
+    });
+    return r.ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function loadSlotsFromR2(secret) {
+  const fsSecret = process.env.FS_UPLOAD_SECRET || '';
+  if (!fsSecret || !secret) return null;
+  try {
+    const exp = Date.now() + 60 * 1000;
+    const sig = crypto.createHmac('sha256', fsSecret).update(`${R2_SLOTS_OBJ}:${exp}`).digest('hex');
+    const url = `${SO_CDN_BASE}/fs?p=${encodeURIComponent(R2_SLOTS_OBJ)}&exp=${exp}&sig=${sig}`;
+    const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!r.ok) return null;
+    const enc = await r.text();
+    const rows = JSON.parse(decryptKeyAtRest(enc, secret));
+    return Array.isArray(rows) ? rows : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 function resolveR2CdnUrl(rawUrl, ttlMs = 2 * 60 * 1000) {
@@ -29,14 +66,36 @@ function resolveR2CdnUrl(rawUrl, ttlMs = 2 * 60 * 1000) {
   const obj = `so/${m[1]}/${m[2]}`;
   const exp = Date.now() + ttlMs;
   const sig = crypto.createHmac('sha256', secret).update(`${obj}:${exp}`).digest('hex');
-  return `https://featurestic-b2-cdn.featurestic-cdn.workers.dev/fs?p=${encodeURIComponent(obj)}&exp=${exp}&sig=${sig}`;
+  return `${SO_CDN_BASE}/fs?p=${encodeURIComponent(obj)}&exp=${exp}&sig=${sig}`;
 }
 
-async function getSlotCached(sql, { slug, pkg }) {
+async function getSlotCached(sql, { slug, pkg }, secret) {
   const now = Date.now();
   const key = slug ? `slug:${slug}` : `pkg:${pkg}`;
   const hit = slotCache.get(key);
   if (hit && hit.exp > now) return hit.slot;
+
+  // 1. Zero-DB-load path: read encrypted slots snapshot from Cloudflare R2
+  const r2Rows = await loadSlotsFromR2(secret);
+  if (r2Rows) {
+    let matched = null;
+    for (const s of r2Rows) {
+      slotCache.set(`slug:${s.slug}`, { slot: s, exp: now + SLOT_CACHE_TTL_MS });
+      if (s.package_name) {
+        const prev = slotCache.get(`pkg:${s.package_name}`);
+        if (!prev || prev.exp <= now || (s.active && !prev.slot.active)) {
+          slotCache.set(`pkg:${s.package_name}`, { slot: s, exp: now + SLOT_CACHE_TTL_MS });
+        }
+      }
+      if (slug && s.slug === slug) matched = s;
+      else if (!slug && s.package_name === pkg) {
+        if (!matched || (s.active && !matched.active)) matched = s;
+      }
+    }
+    if (matched) return matched;
+  }
+
+  // 2. Fallback to Postgres if R2 snapshot missing or slot not found in snapshot
   try {
     const rows = slug
       ? await sql`SELECT * FROM shield_loaders WHERE slug = ${slug} LIMIT 1`
@@ -213,6 +272,7 @@ module.exports = function registerGatewayRoutes(app, deps) {
         WHERE slug = ${slotId} RETURNING slug AS slot_id, key_version, key_rotated_at`;
       if (!rows.length) return res.status(404).json({ ok: false, error: 'Loader slot not found' });
       invalidateSlotCache();
+      syncSlotsToR2(sql, SESSION_SECRET).catch(() => {});
       await audit(req.admin.username, 'GATEWAY_KEY_ROTATE', `slot=${slotId} key_version=${rows[0].key_version}`, req);
       res.json({ ok: true, slot_id: rows[0].slot_id, key_version: rows[0].key_version, key_rotated_at: rows[0].key_rotated_at });
     } catch (e) {
@@ -252,7 +312,7 @@ module.exports = function registerGatewayRoutes(app, deps) {
     }
 
     try {
-      const slot = await getSlotCached(sql, { slug: requestedSlot || null, pkg });
+      const slot = await getSlotCached(sql, { slug: requestedSlot || null, pkg }, SESSION_SECRET);
 
       if (!slot) {
         logSecurityEvent(sql, { slotId: requestedSlot, packageName: pkg, deviceId: devId, stage: 'SLOT_LOOKUP', status: 'ERROR', errorCode: 'GW_SLOT_NOT_FOUND', message: 'No loader slot configured', ip });
@@ -448,7 +508,7 @@ module.exports = function registerGatewayRoutes(app, deps) {
         return res.status(403).json({ ok: false, code: 'GW_TICKET_CONSUMED', error: 'One-time session ticket already consumed' });
       }
 
-      const slot = await getSlotCached(sql, { slug: slotId });
+      const slot = await getSlotCached(sql, { slug: slotId }, SESSION_SECRET);
       if (!slot) {
         return res.status(404).json({ ok: false, code: 'GW_SLOT_NOT_FOUND', error: 'Loader slot not found' });
       }
@@ -542,3 +602,4 @@ module.exports = function registerGatewayRoutes(app, deps) {
   });
 };
 module.exports.invalidateSlotCache = invalidateSlotCache;
+module.exports.syncSlotsToR2 = syncSlotsToR2;

@@ -268,6 +268,7 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
   `;
   await audit(req.admin.username, 'LOADER_SAVED', `${slug} pkg=${pkg} active=${active}`, req);
   require('./src/gatewayRoutes').invalidateSlotCache();
+  require('./src/gatewayRoutes').syncSlotsToR2(sql, SESSION_SECRET).catch(() => {});
   res.json({ ok: true, slug, active });
 });
 
@@ -278,6 +279,7 @@ app.patch('/api/loaders/:slug/toggle', requireAuth, async (req, res) => {
   if (!rows.length) return res.status(404).json({ error: 'Loader not found' });
   await audit(req.admin.username, 'LOADER_TOGGLED', `${slug} active=${rows[0].active}`, req);
   require('./src/gatewayRoutes').invalidateSlotCache();
+  require('./src/gatewayRoutes').syncSlotsToR2(sql, SESSION_SECRET).catch(() => {});
   res.json({ ok: true, slug: rows[0].slug, active: rows[0].active });
 });
 
@@ -285,6 +287,7 @@ app.delete('/api/loaders/:slug', requireAuth, async (req, res) => {
   await sql`DELETE FROM shield_loaders WHERE slug = ${req.params.slug}`;
   await audit(req.admin.username, 'LOADER_DELETED', req.params.slug, req);
   require('./src/gatewayRoutes').invalidateSlotCache();
+  require('./src/gatewayRoutes').syncSlotsToR2(sql, SESSION_SECRET).catch(() => {});
   res.json({ ok: true });
 });
 
@@ -650,6 +653,7 @@ async function applySlotValue(slug, slot, value) {
     await sql`UPDATE shield_loaders SET sock_url = ${value}, updated_at = NOW() WHERE slug = ${slug}`;
   }
   require('./src/gatewayRoutes').invalidateSlotCache();
+  require('./src/gatewayRoutes').syncSlotsToR2(sql, SESSION_SECRET).catch(() => {});
 }
 
 async function uploadBotPayloadToR2(slug, slot, buf) {
