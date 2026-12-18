@@ -37,29 +37,38 @@ async function getSlotCached(sql, { slug, pkg }) {
   const key = slug ? `slug:${slug}` : `pkg:${pkg}`;
   const hit = slotCache.get(key);
   if (hit && hit.exp > now) return hit.slot;
-  const rows = slug
-    ? await sql`SELECT * FROM shield_loaders WHERE slug = ${slug} LIMIT 1`
-    : await sql`SELECT * FROM shield_loaders WHERE package_name = ${pkg} ORDER BY COALESCE(active, TRUE) DESC, updated_at DESC LIMIT 1`;
-  const slot = rows[0] || null;
-  if (slot) {
-    slotCache.set(`slug:${slot.slug}`, { slot, exp: now + SLOT_CACHE_TTL_MS });
-    if (slot.package_name && !slug) slotCache.set(`pkg:${slot.package_name}`, { slot, exp: now + SLOT_CACHE_TTL_MS });
+  try {
+    const rows = slug
+      ? await sql`SELECT * FROM shield_loaders WHERE slug = ${slug} LIMIT 1`
+      : await sql`SELECT * FROM shield_loaders WHERE package_name = ${pkg} ORDER BY COALESCE(active, TRUE) DESC, updated_at DESC LIMIT 1`;
+    const slot = rows[0] || null;
+    if (slot) {
+      slotCache.set(`slug:${slot.slug}`, { slot, exp: now + SLOT_CACHE_TTL_MS });
+      if (slot.package_name && !slug) slotCache.set(`pkg:${slot.package_name}`, { slot, exp: now + SLOT_CACHE_TTL_MS });
+    }
+    return slot;
+  } catch (e) {
+    if (hit && hit.slot) return hit.slot;
+    throw e;
   }
-  return slot;
 }
 
 async function getBanCached(sql, devId, slug) {
   const now = Date.now();
   if (now - bansCache.ts > BANS_CACHE_TTL_MS) {
-    const rows = await sql`SELECT device_id, loader_slug, reason FROM shield_bans WHERE expires_at IS NULL OR expires_at > NOW()`;
-    const map = new Map();
-    for (const r of rows) {
-      const list = map.get(r.device_id) || [];
-      list.push({ loader_slug: r.loader_slug || '', reason: r.reason || '' });
-      map.set(r.device_id, list);
+    try {
+      const rows = await sql`SELECT device_id, loader_slug, reason FROM shield_bans WHERE expires_at IS NULL OR expires_at > NOW()`;
+      const map = new Map();
+      for (const r of rows) {
+        const list = map.get(r.device_id) || [];
+        list.push({ loader_slug: r.loader_slug || '', reason: r.reason || '' });
+        map.set(r.device_id, list);
+      }
+      bansCache.byDevice = map;
+      bansCache.ts = now;
+    } catch (_) {
+      bansCache.ts = now - BANS_CACHE_TTL_MS + 5000;
     }
-    bansCache.byDevice = map;
-    bansCache.ts = now;
   }
   const entries = bansCache.byDevice.get(devId);
   if (!entries) return null;

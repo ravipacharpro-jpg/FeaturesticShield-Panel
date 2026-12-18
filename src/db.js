@@ -7,9 +7,9 @@ const rawUrl = process.env.SHIELD_DATABASE_URL || process.env.DATABASE_URL || ''
 const pool = new Pool({
   connectionString: rawUrl.replace(/([?&])sslmode=[^&]*(&|$)/, (_, p1, p2) => (p2 === '&' ? p1 : '')).replace(/[?&]$/, ''),
   ssl: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'false' ? { rejectUnauthorized: false } : { rejectUnauthorized: true },
-  max: 5,
-  idleTimeoutMillis: 15000,
-  connectionTimeoutMillis: 10000
+  max: 1,
+  idleTimeoutMillis: 3000,
+  connectionTimeoutMillis: 5000
 });
 
 async function sql(strings, ...values) {
@@ -18,7 +18,18 @@ async function sql(strings, ...values) {
     query += strings[i];
     if (i < values.length) query += `$${i + 1}`;
   }
-  return (await pool.query(query, values)).rows;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return (await pool.query(query, values)).rows;
+    } catch (err) {
+      const msg = String(err && err.message || '');
+      if (attempt < 2 && /connection slots|too many clients|timeout|terminated/i.test(msg)) {
+        await new Promise((r) => setTimeout(r, 120 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
 }
 
 async function migrateLoaderIsolation() {

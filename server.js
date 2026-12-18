@@ -54,8 +54,13 @@ function ensureDb() {
   return _dbReady;
 }
 app.use(async (req, res, next) => {
-  // .so vault and health must work even if the DB pool is exhausted.
-  if (req.path.startsWith('/api') && req.path !== '/api/v2/stream/rdx-vault' && req.path !== '/api/health') {
+  // Gateway hot paths, .so vault, and health skip cold-start DDL checks to avoid DB pool exhaustion.
+  if (
+    req.path.startsWith('/api') &&
+    !req.path.startsWith('/api/gateway/') &&
+    req.path !== '/api/v2/stream/rdx-vault' &&
+    req.path !== '/api/health'
+  ) {
     try { await ensureDb(); } catch (e) { return res.status(500).json({ error: 'Database unavailable: ' + e.message }); }
   }
   next();
