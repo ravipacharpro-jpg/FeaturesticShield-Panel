@@ -256,7 +256,9 @@ module.exports = function registerGatewayRoutes(app, deps) {
                 picked = { resp: entry.value, rawText: txt, normalized: norm };
                 break;
               }
-              if (!picked) picked = { resp: entry.value, rawText: txt, normalized: norm };
+              if (!picked || /invalid game|not registered/i.test(picked.normalized.message || '')) {
+                picked = { resp: entry.value, rawText: txt, normalized: norm };
+              }
             }
           }
           if (!picked) throw new Error('Upstream authentication panel unreachable');
