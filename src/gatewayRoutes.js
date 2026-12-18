@@ -10,6 +10,7 @@ const {
 } = require('./gateway');
 
 const consumedTickets = new Map();
+const upstreamCache = new Map();
 
 function markTicketConsumedLocal(key) {
   const now = Date.now();
@@ -23,10 +24,10 @@ function repackFgpkElfWithOneTimeKey(buf, staticMasterKeyHex, oneTimeKeyHex) {
   const magic = Buffer.from('FGPK\x01\x00\x00\x00', 'latin1');
   const magicIdx = buf.lastIndexOf(magic);
   if (magicIdx < 0 || magicIdx + 12 > buf.length) return buf;
-  const metaLen = buf.readUInt32LE(magicIdx + 8);
-  if (metaLen <= 0 || magicIdx + 12 + metaLen > buf.length) return buf;
+  const oldMetaLen = buf.readUInt32LE(magicIdx + 8);
+  if (oldMetaLen <= 0 || magicIdx + 12 + oldMetaLen > buf.length) return buf;
 
-  const meta = JSON.parse(buf.subarray(magicIdx + 12, magicIdx + 12 + metaLen).toString('utf8'));
+  const meta = JSON.parse(buf.subarray(magicIdx + 12, magicIdx + 12 + oldMetaLen).toString('utf8'));
   const secs = Array.isArray(meta.sections) ? meta.sections : [];
   if (!secs.length) return buf;
   const sec = secs[0];
@@ -59,12 +60,19 @@ function repackFgpkElfWithOneTimeKey(buf, staticMasterKeyHex, oneTimeKeyHex) {
   sec.nonce_hex = newNonce.toString('hex');
   sec.auth_tag_hex = newTag.toString('hex');
   const newMetaBuf = Buffer.from(JSON.stringify(meta), 'utf8');
-  const out = Buffer.allocUnsafe(magicIdx + 12 + newMetaBuf.length);
-  buf.copy(out, 0, 0, magicIdx);
+  if (newMetaBuf.length > oldMetaLen) {
+    throw new Error('Re-packed FGPK metadata exceeds original trailer size');
+  }
+
+  // Preserve full ELF length and trailing section header table (shdr)
+  const out = Buffer.from(buf);
   newCt.copy(out, off);
   magic.copy(out, magicIdx);
   out.writeUInt32LE(newMetaBuf.length, magicIdx + 8);
   newMetaBuf.copy(out, magicIdx + 12);
+  if (newMetaBuf.length < oldMetaLen) {
+    out.fill(0, magicIdx + 12 + newMetaBuf.length, magicIdx + 12 + oldMetaLen);
+  }
 
   staticMaster.fill(0);
   oldKey.fill(0);
@@ -392,47 +400,55 @@ module.exports = function registerGatewayRoutes(app, deps) {
         return res.status(404).json({ ok: false, code: 'GW_UPSTREAM_MISSING', error: `No valid ${payloadType} upstream URL configured` });
       }
 
-      const headers = { 'User-Agent': 'FeaturesticGateway/1.0', 'Cache-Control': 'no-cache' };
-      const uObj = new URL(targetUrl);
-      let fetchUrl = targetUrl;
-      const ghRel = targetUrl.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/([^/?#]+)/i);
-      if (process.env.GITHUB_TOKEN && ghRel) {
-        const [, owner, repo, tag, assetName] = ghRel;
-        const relResp = await fetch(
-          `https://api.github.com/repos/${owner}/${repo}/releases/tags/${encodeURIComponent(tag)}`,
-          {
-            headers: {
-              'User-Agent': 'FeaturesticGateway/1.0',
-              'Accept': 'application/vnd.github+json',
-              'Authorization': `Bearer ${process.env.GITHUB_TOKEN}`
-            },
-            cache: 'no-store',
-            signal: AbortSignal.timeout(10000)
+      const cacheKey = `${slot.slug}:${payloadType}:${targetUrl}:${slot.updated_at || ''}`;
+      const cached = upstreamCache.get(cacheKey);
+      let buf;
+      if (cached && cached.exp > Date.now()) {
+        buf = cached.buf;
+      } else {
+        const headers = { 'User-Agent': 'FeaturesticGateway/1.0', 'Cache-Control': 'no-cache' };
+        const uObj = new URL(targetUrl);
+        let fetchUrl = targetUrl;
+        const ghRel = targetUrl.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/([^/?#]+)/i);
+        if (process.env.GITHUB_TOKEN && ghRel) {
+          const [, owner, repo, tag, assetName] = ghRel;
+          const relResp = await fetch(
+            `https://api.github.com/repos/${owner}/${repo}/releases/tags/${encodeURIComponent(tag)}`,
+            {
+              headers: {
+                'User-Agent': 'FeaturesticGateway/1.0',
+                'Accept': 'application/vnd.github+json',
+                'Authorization': `Bearer ${process.env.GITHUB_TOKEN}`
+              },
+              cache: 'no-store',
+              signal: AbortSignal.timeout(10000)
+            }
+          );
+          if (relResp.ok) {
+            const relData = await relResp.json();
+            const decodedName = decodeURIComponent(assetName);
+            const asset = Array.isArray(relData.assets)
+              ? relData.assets.find((a) => a && a.name === decodedName)
+              : null;
+            if (asset && asset.url) {
+              fetchUrl = asset.url;
+              headers.Accept = 'application/octet-stream';
+              headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+            }
           }
-        );
-        if (relResp.ok) {
-          const relData = await relResp.json();
-          const decodedName = decodeURIComponent(assetName);
-          const asset = Array.isArray(relData.assets)
-            ? relData.assets.find((a) => a && a.name === decodedName)
-            : null;
-          if (asset && asset.url) {
-            fetchUrl = asset.url;
-            headers.Accept = 'application/octet-stream';
-            headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-          }
+        } else if (process.env.GITHUB_TOKEN && /(?:^|\.)(?:github\.com|githubusercontent\.com)$/i.test(uObj.hostname)) {
+          headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
         }
-      } else if (process.env.GITHUB_TOKEN && /(?:^|\.)(?:github\.com|githubusercontent\.com)$/i.test(uObj.hostname)) {
-        headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-      }
 
-      const upstream = await fetch(fetchUrl, { headers, cache: 'no-store', signal: AbortSignal.timeout(20000) });
-      if (!upstream.ok) {
-        await logGateway(sql, { slotId, packageName: slot.package_name, deviceId: t.d, stage: 'PAYLOAD_PROXY', status: 'ERROR', errorCode: 'GW_UPSTREAM_HTTP', message: `Upstream returned ${upstream.status}`, ip });
-        return res.status(502).json({ ok: false, code: 'GW_UPSTREAM_HTTP', error: `Upstream returned HTTP ${upstream.status}` });
-      }
+        const upstream = await fetch(fetchUrl, { headers, cache: 'no-store', signal: AbortSignal.timeout(20000) });
+        if (!upstream.ok) {
+          await logGateway(sql, { slotId, packageName: slot.package_name, deviceId: t.d, stage: 'PAYLOAD_PROXY', status: 'ERROR', errorCode: 'GW_UPSTREAM_HTTP', message: `Upstream returned ${upstream.status}`, ip });
+          return res.status(502).json({ ok: false, code: 'GW_UPSTREAM_HTTP', error: `Upstream returned HTTP ${upstream.status}` });
+        }
 
-      let buf = Buffer.from(await upstream.arrayBuffer());
+        buf = Buffer.from(await upstream.arrayBuffer());
+        upstreamCache.set(cacheKey, { buf, exp: Date.now() + 5 * 60 * 1000 });
+      }
       if (payloadType === 'so' && t.ek && slot.decryption_key_enc) {
         const staticMasterHex = decryptKeyAtRest(slot.decryption_key_enc, SESSION_SECRET);
         const oneTimeKeyHex = decryptKeyAtRest(t.ek, SESSION_SECRET);
