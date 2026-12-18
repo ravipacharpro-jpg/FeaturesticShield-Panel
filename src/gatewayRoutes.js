@@ -170,14 +170,29 @@ module.exports = function registerGatewayRoutes(app, deps) {
           });
         };
 
-        const requestedGame = b.game ? String(b.game) : 'BGMI';
-        upstreamResp = await postToPanel(requestedGame);
-        var rawText = await upstreamResp.text();
-        var normalized = normalizeVendorResponse(upstreamResp.status, rawText);
-        if (isFormConnect && !b.game && !normalized.approved && /USER OR GAME NOT REGISTERED/i.test(normalized.message || '')) {
-          upstreamResp = await postToPanel('PUBG');
-          rawText = await upstreamResp.text();
-          normalized = normalizeVendorResponse(upstreamResp.status, rawText);
+        const requestedGame = b.game ? String(b.game) : null;
+        if (isFormConnect && !requestedGame) {
+          const [bgmiRes, pubgRes] = await Promise.allSettled([postToPanel('BGMI'), postToPanel('PUBG')]);
+          let picked = null;
+          for (const entry of [bgmiRes, pubgRes]) {
+            if (entry.status === 'fulfilled') {
+              const txt = await entry.value.text();
+              const norm = normalizeVendorResponse(entry.value.status, txt);
+              if (norm.approved) {
+                picked = { resp: entry.value, rawText: txt, normalized: norm };
+                break;
+              }
+              if (!picked) picked = { resp: entry.value, rawText: txt, normalized: norm };
+            }
+          }
+          if (!picked) throw new Error('Upstream authentication panel unreachable');
+          upstreamResp = picked.resp;
+          var rawText = picked.rawText;
+          var normalized = picked.normalized;
+        } else {
+          upstreamResp = await postToPanel(requestedGame || 'BGMI');
+          var rawText = await upstreamResp.text();
+          var normalized = normalizeVendorResponse(upstreamResp.status, rawText);
         }
       } catch (netErr) {
         const isTimeout = netErr.name === 'TimeoutError' || netErr.name === 'AbortError';
