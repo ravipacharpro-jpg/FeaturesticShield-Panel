@@ -142,40 +142,49 @@ module.exports = function registerGatewayRoutes(app, deps) {
           'Accept': 'application/json',
           'User-Agent': 'FeaturesticGateway/1.0'
         };
-        let reqBody;
-        if (isFormConnect) {
-          reqHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
-          reqBody = new URLSearchParams({
-            game: String(b.game || 'BGMI'),
-            user_key: authKey,
-            serial: hwid,
-            package_name: pkg
-          }).toString();
-        } else {
-          reqHeaders['Content-Type'] = 'application/json';
-          reqBody = JSON.stringify({
-            key: authKey,
-            package_name: pkg,
-            device_id: devId,
-            hwid,
-            loader_name: slot.name || slot.slug
+        const postToPanel = async (gameName) => {
+          const reqBody = isFormConnect
+            ? new URLSearchParams({
+                game: gameName,
+                user_key: authKey,
+                serial: hwid,
+                package_name: pkg
+              }).toString()
+            : JSON.stringify({
+                key: authKey,
+                package_name: pkg,
+                device_id: devId,
+                hwid,
+                loader_name: slot.name || slot.slug
+              });
+          if (isFormConnect) {
+            reqHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
+          } else {
+            reqHeaders['Content-Type'] = 'application/json';
+          }
+          return fetch(slot.login_panel_url, {
+            method: 'POST',
+            headers: reqHeaders,
+            body: reqBody,
+            signal: AbortSignal.timeout(10000)
           });
+        };
+
+        const requestedGame = b.game ? String(b.game) : 'BGMI';
+        upstreamResp = await postToPanel(requestedGame);
+        var rawText = await upstreamResp.text();
+        var normalized = normalizeVendorResponse(upstreamResp.status, rawText);
+        if (isFormConnect && !b.game && !normalized.approved && /USER OR GAME NOT REGISTERED/i.test(normalized.message || '')) {
+          upstreamResp = await postToPanel('PUBG');
+          rawText = await upstreamResp.text();
+          normalized = normalizeVendorResponse(upstreamResp.status, rawText);
         }
-        upstreamResp = await fetch(slot.login_panel_url, {
-          method: 'POST',
-          headers: reqHeaders,
-          body: reqBody,
-          signal: AbortSignal.timeout(10000)
-        });
       } catch (netErr) {
         const isTimeout = netErr.name === 'TimeoutError' || netErr.name === 'AbortError';
         const errCode = isTimeout ? 'GW_UPSTREAM_TIMEOUT' : 'GW_UPSTREAM_ERROR';
         await logGateway(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'VENDOR_AUTH', status: 'ERROR', errorCode: errCode, message: netErr.message, ip });
         return res.status(isTimeout ? 504 : 502).json({ ok: false, code: errCode, error: 'Upstream authentication panel unreachable' });
       }
-
-      const rawText = await upstreamResp.text();
-      const normalized = normalizeVendorResponse(upstreamResp.status, rawText);
       if (!normalized.approved) {
         await logGateway(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'VENDOR_AUTH', status: 'DENIED', errorCode: 'GW_AUTH_REJECTED', message: normalized.message, ip });
         return res.status(401).json({
