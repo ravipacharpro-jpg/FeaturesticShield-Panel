@@ -267,11 +267,39 @@ module.exports = function registerGatewayRoutes(app, deps) {
 
       const headers = { 'User-Agent': 'FeaturesticGateway/1.0', 'Cache-Control': 'no-cache' };
       const uObj = new URL(targetUrl);
-      if (process.env.GITHUB_TOKEN && /(?:^|\.)(?:github\.com|githubusercontent\.com)$/i.test(uObj.hostname)) {
+      let fetchUrl = targetUrl;
+      const ghRel = targetUrl.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/([^/?#]+)/i);
+      if (process.env.GITHUB_TOKEN && ghRel) {
+        const [, owner, repo, tag, assetName] = ghRel;
+        const relResp = await fetch(
+          `https://api.github.com/repos/${owner}/${repo}/releases/tags/${encodeURIComponent(tag)}`,
+          {
+            headers: {
+              'User-Agent': 'FeaturesticGateway/1.0',
+              'Accept': 'application/vnd.github+json',
+              'Authorization': `Bearer ${process.env.GITHUB_TOKEN}`
+            },
+            cache: 'no-store',
+            signal: AbortSignal.timeout(10000)
+          }
+        );
+        if (relResp.ok) {
+          const relData = await relResp.json();
+          const decodedName = decodeURIComponent(assetName);
+          const asset = Array.isArray(relData.assets)
+            ? relData.assets.find((a) => a && a.name === decodedName)
+            : null;
+          if (asset && asset.url) {
+            fetchUrl = asset.url;
+            headers.Accept = 'application/octet-stream';
+            headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+          }
+        }
+      } else if (process.env.GITHUB_TOKEN && /(?:^|\.)(?:github\.com|githubusercontent\.com)$/i.test(uObj.hostname)) {
         headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
       }
 
-      const upstream = await fetch(targetUrl, { headers, cache: 'no-store', signal: AbortSignal.timeout(20000) });
+      const upstream = await fetch(fetchUrl, { headers, cache: 'no-store', signal: AbortSignal.timeout(20000) });
       if (!upstream.ok) {
         await logGateway(sql, { slotId, packageName: slot.package_name, deviceId: t.d, stage: 'PAYLOAD_PROXY', status: 'ERROR', errorCode: 'GW_UPSTREAM_HTTP', message: `Upstream returned ${upstream.status}`, ip });
         return res.status(502).json({ ok: false, code: 'GW_UPSTREAM_HTTP', error: `Upstream returned HTTP ${upstream.status}` });
