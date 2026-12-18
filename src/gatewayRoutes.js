@@ -9,6 +9,71 @@ const {
   logGateway
 } = require('./gateway');
 
+const consumedTickets = new Map();
+
+function markTicketConsumedLocal(key) {
+  const now = Date.now();
+  for (const [k, exp] of consumedTickets.entries()) {
+    if (exp < now) consumedTickets.delete(k);
+  }
+  consumedTickets.set(key, now + 10 * 60 * 1000);
+}
+
+function repackFgpkElfWithOneTimeKey(buf, staticMasterKeyHex, oneTimeKeyHex) {
+  const magic = Buffer.from('FGPK\x01\x00\x00\x00', 'latin1');
+  const magicIdx = buf.lastIndexOf(magic);
+  if (magicIdx < 0 || magicIdx + 12 > buf.length) return buf;
+  const metaLen = buf.readUInt32LE(magicIdx + 8);
+  if (metaLen <= 0 || magicIdx + 12 + metaLen > buf.length) return buf;
+
+  const meta = JSON.parse(buf.subarray(magicIdx + 12, magicIdx + 12 + metaLen).toString('utf8'));
+  const secs = Array.isArray(meta.sections) ? meta.sections : [];
+  if (!secs.length) return buf;
+  const sec = secs[0];
+  const off = Number(sec.offset);
+  const sz = Number(sec.size);
+  if (!Number.isFinite(off) || !Number.isFinite(sz) || off < 0 || sz <= 0 || off + sz > magicIdx) return buf;
+
+  const staticMaster = Buffer.from(staticMasterKeyHex, 'hex');
+  const oldSalt = Buffer.from(meta.salt_hex, 'hex');
+  const oldKey = Buffer.from(crypto.hkdfSync('sha512', staticMaster, oldSalt, Buffer.from('fgpack-elf-v1'), 32));
+  const oldNonce = Buffer.from(sec.nonce_hex, 'hex');
+  const oldTag = Buffer.from(sec.auth_tag_hex, 'hex');
+  const aad = Buffer.from(String(sec.name), 'utf8');
+
+  const decipher = crypto.createDecipheriv('aes-256-gcm', oldKey, oldNonce);
+  decipher.setAAD(aad);
+  decipher.setAuthTag(oldTag);
+  const plainSec = Buffer.concat([decipher.update(buf.subarray(off, off + sz)), decipher.final()]);
+
+  const oneTimeMaster = Buffer.from(oneTimeKeyHex, 'hex');
+  const newSalt = crypto.randomBytes(32);
+  const newNonce = crypto.randomBytes(12);
+  const newKey = Buffer.from(crypto.hkdfSync('sha512', oneTimeMaster, newSalt, Buffer.from('fgpack-elf-v1'), 32));
+  const cipher = crypto.createCipheriv('aes-256-gcm', newKey, newNonce);
+  cipher.setAAD(aad);
+  const newCt = Buffer.concat([cipher.update(plainSec), cipher.final()]);
+  const newTag = cipher.getAuthTag();
+
+  meta.salt_hex = newSalt.toString('hex');
+  sec.nonce_hex = newNonce.toString('hex');
+  sec.auth_tag_hex = newTag.toString('hex');
+  const newMetaBuf = Buffer.from(JSON.stringify(meta), 'utf8');
+  const out = Buffer.allocUnsafe(magicIdx + 12 + newMetaBuf.length);
+  buf.copy(out, 0, 0, magicIdx);
+  newCt.copy(out, off);
+  magic.copy(out, magicIdx);
+  out.writeUInt32LE(newMetaBuf.length, magicIdx + 8);
+  newMetaBuf.copy(out, magicIdx + 12);
+
+  staticMaster.fill(0);
+  oldKey.fill(0);
+  plainSec.fill(0);
+  oneTimeMaster.fill(0);
+  newKey.fill(0);
+  return out;
+}
+
 module.exports = function registerGatewayRoutes(app, deps) {
   const { sql, requireAuth, rateLimit, audit, ticket, readTicket, SESSION_SECRET, deviceIdFrom } = deps;
 
@@ -216,9 +281,12 @@ module.exports = function registerGatewayRoutes(app, deps) {
         plainDecryptionKey = decryptKeyAtRest(slot.decryption_key_enc, SESSION_SECRET);
       }
 
-      const ttlMs = 5 * 60 * 1000;
-      const sessionTicket = ticket({ k: 'gw', s: slot.slug, p: slot.package_name, d: devId }, ttlMs, SESSION_SECRET);
-      await logGateway(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'KEY_RELEASE', status: 'SUCCESS', errorCode: 'GW_AUTH_APPROVED', message: 'Vendor auth approved; standardized ticket issued', ip });
+      const ttlMs = 2 * 60 * 1000;
+      const jti = crypto.randomBytes(12).toString('hex');
+      const oneTimeKeyHex = crypto.randomBytes(32).toString('hex');
+      const ek = encryptKeyAtRest(oneTimeKeyHex, SESSION_SECRET);
+      const sessionTicket = ticket({ k: 'gw', jti, s: slot.slug, p: slot.package_name, d: devId, ek }, ttlMs, SESSION_SECRET);
+      await logGateway(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'KEY_RELEASE', status: 'SUCCESS', errorCode: 'GW_AUTH_APPROVED', message: `One-time ticket ${jti} issued`, ip });
 
       const payloadsObj = {
         so_url: slot.so_url ? `/api/gateway/payload/${slot.slug}?type=so` : null,
@@ -228,7 +296,7 @@ module.exports = function registerGatewayRoutes(app, deps) {
       };
 
       const clientPubHex = String(b.client_pubkey || '').trim();
-      if (/^[0-9a-fA-F]{64}$/.test(clientPubHex) && /^[0-9a-fA-F]{64}$/.test(plainDecryptionKey)) {
+      if (/^[0-9a-fA-F]{64}$/.test(clientPubHex)) {
         const spkiPrefix = Buffer.from('302a300506032b656e032100', 'hex');
         const clientPubDer = Buffer.concat([spkiPrefix, Buffer.from(clientPubHex, 'hex')]);
         const clientPubKey = crypto.createPublicKey({ key: clientPubDer, format: 'der', type: 'spki' });
@@ -242,7 +310,7 @@ module.exports = function registerGatewayRoutes(app, deps) {
         const iv = crypto.randomBytes(12);
         const cipher = crypto.createCipheriv('aes-256-gcm', wrapKey, iv);
         cipher.setAAD(Buffer.from(sessionTicket));
-        const ct = Buffer.concat([cipher.update(Buffer.from(plainDecryptionKey, 'hex')), cipher.final()]);
+        const ct = Buffer.concat([cipher.update(Buffer.from(oneTimeKeyHex, 'hex')), cipher.final()]);
         const tag = cipher.getAuthTag();
         const srvPubHex = srvPub.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
         payloadsObj.wrapped_key = {
@@ -254,7 +322,7 @@ module.exports = function registerGatewayRoutes(app, deps) {
         shared.fill(0);
         wrapKey.fill(0);
       } else {
-        payloadsObj.decryption_key = plainDecryptionKey;
+        payloadsObj.decryption_key = oneTimeKeyHex;
       }
 
       return res.json({
@@ -293,6 +361,18 @@ module.exports = function registerGatewayRoutes(app, deps) {
     }
 
     try {
+      const consumeKey = t.jti ? `${t.jti}:${payloadType}` : '';
+      if (consumeKey) {
+        if (consumedTickets.has(consumeKey)) {
+          return res.status(403).json({ ok: false, code: 'GW_TICKET_CONSUMED', error: 'One-time session ticket already consumed' });
+        }
+        const usedRows = await sql`SELECT id FROM shield_gateway_logs WHERE stage = 'PAYLOAD_CONSUMED' AND error_code = ${consumeKey} LIMIT 1`;
+        if (usedRows.length) {
+          markTicketConsumedLocal(consumeKey);
+          return res.status(403).json({ ok: false, code: 'GW_TICKET_CONSUMED', error: 'One-time session ticket already consumed' });
+        }
+      }
+
       const slots = await sql`SELECT * FROM shield_loaders WHERE slug = ${slotId} LIMIT 1`;
       if (!slots.length) {
         return res.status(404).json({ ok: false, code: 'GW_SLOT_NOT_FOUND', error: 'Loader slot not found' });
@@ -352,7 +432,20 @@ module.exports = function registerGatewayRoutes(app, deps) {
         return res.status(502).json({ ok: false, code: 'GW_UPSTREAM_HTTP', error: `Upstream returned HTTP ${upstream.status}` });
       }
 
-      const buf = Buffer.from(await upstream.arrayBuffer());
+      let buf = Buffer.from(await upstream.arrayBuffer());
+      if (payloadType === 'so' && t.ek && slot.decryption_key_enc) {
+        const staticMasterHex = decryptKeyAtRest(slot.decryption_key_enc, SESSION_SECRET);
+        const oneTimeKeyHex = decryptKeyAtRest(t.ek, SESSION_SECRET);
+        if (/^[0-9a-fA-F]{64}$/.test(staticMasterHex) && /^[0-9a-fA-F]{64}$/.test(oneTimeKeyHex)) {
+          buf = repackFgpkElfWithOneTimeKey(buf, staticMasterHex, oneTimeKeyHex);
+        }
+      }
+
+      if (t.jti) {
+        const consumeKey = `${t.jti}:${payloadType}`;
+        markTicketConsumedLocal(consumeKey);
+        await logGateway(sql, { slotId, packageName: slot.package_name, deviceId: t.d, stage: 'PAYLOAD_CONSUMED', status: 'SUCCESS', errorCode: consumeKey, message: `Consumed one-time ${payloadType} (${buf.length} bytes)`, ip });
+      }
       await logGateway(sql, { slotId, packageName: slot.package_name, deviceId: t.d, stage: 'PAYLOAD_PROXY', status: 'SUCCESS', errorCode: 'GW_PAYLOAD_SERVED', message: `Served ${payloadType} (${buf.length} bytes)`, ip });
 
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
