@@ -136,20 +136,35 @@ module.exports = function registerGatewayRoutes(app, deps) {
       let upstreamResp;
       try {
         validateHttpsUrl(slot.login_panel_url, false);
-        upstreamResp = await fetch(slot.login_panel_url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            'User-Agent': 'FeaturesticGateway/1.0'
-          },
-          body: JSON.stringify({
+        const hwid = String(b.hwid || devId);
+        const isFormConnect = /\/connect(?:$|\?)/i.test(slot.login_panel_url);
+        const reqHeaders = {
+          'Accept': 'application/json',
+          'User-Agent': 'FeaturesticGateway/1.0'
+        };
+        let reqBody;
+        if (isFormConnect) {
+          reqHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
+          reqBody = new URLSearchParams({
+            game: String(b.game || 'BGMI'),
+            user_key: authKey,
+            serial: hwid,
+            package_name: pkg
+          }).toString();
+        } else {
+          reqHeaders['Content-Type'] = 'application/json';
+          reqBody = JSON.stringify({
             key: authKey,
             package_name: pkg,
             device_id: devId,
-            hwid: String(b.hwid || devId),
+            hwid,
             loader_name: slot.name || slot.slug
-          }),
+          });
+        }
+        upstreamResp = await fetch(slot.login_panel_url, {
+          method: 'POST',
+          headers: reqHeaders,
+          body: reqBody,
           signal: AbortSignal.timeout(10000)
         });
       } catch (netErr) {
