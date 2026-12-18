@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const {
   ALLOWED_ALGOS,
   encryptKeyAtRest,
@@ -219,6 +220,43 @@ module.exports = function registerGatewayRoutes(app, deps) {
       const sessionTicket = ticket({ k: 'gw', s: slot.slug, p: slot.package_name, d: devId }, ttlMs, SESSION_SECRET);
       await logGateway(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'KEY_RELEASE', status: 'SUCCESS', errorCode: 'GW_AUTH_APPROVED', message: 'Vendor auth approved; standardized ticket issued', ip });
 
+      const payloadsObj = {
+        so_url: slot.so_url ? `/api/gateway/payload/${slot.slug}?type=so` : null,
+        aar_url: slot.upstream_aar_url ? `/api/gateway/payload/${slot.slug}?type=aar` : null,
+        algorithm: slot.encryption_algo || 'AES-256-GCM',
+        key_version: slot.key_version || 1
+      };
+
+      const clientPubHex = String(b.client_pubkey || '').trim();
+      if (/^[0-9a-fA-F]{64}$/.test(clientPubHex) && /^[0-9a-fA-F]{64}$/.test(plainDecryptionKey)) {
+        const spkiPrefix = Buffer.from('302a300506032b656e032100', 'hex');
+        const clientPubDer = Buffer.concat([spkiPrefix, Buffer.from(clientPubHex, 'hex')]);
+        const clientPubKey = crypto.createPublicKey({ key: clientPubDer, format: 'der', type: 'spki' });
+        const { publicKey: srvPub, privateKey: srvPriv } = crypto.generateKeyPairSync('x25519');
+        const shared = crypto.diffieHellman({ privateKey: srvPriv, publicKey: clientPubKey });
+        const wrapKey = crypto.createHash('sha256')
+          .update(shared)
+          .update(Buffer.from('fgw-wrap-v1'))
+          .update(Buffer.from(sessionTicket))
+          .digest();
+        const iv = crypto.randomBytes(12);
+        const cipher = crypto.createCipheriv('aes-256-gcm', wrapKey, iv);
+        cipher.setAAD(Buffer.from(sessionTicket));
+        const ct = Buffer.concat([cipher.update(Buffer.from(plainDecryptionKey, 'hex')), cipher.final()]);
+        const tag = cipher.getAuthTag();
+        const srvPubHex = srvPub.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
+        payloadsObj.wrapped_key = {
+          srv_pubkey: srvPubHex,
+          iv_hex: iv.toString('hex'),
+          ct_hex: ct.toString('hex'),
+          tag_hex: tag.toString('hex')
+        };
+        shared.fill(0);
+        wrapKey.fill(0);
+      } else {
+        payloadsObj.decryption_key = plainDecryptionKey;
+      }
+
       return res.json({
         ok: true,
         code: 'GW_AUTH_APPROVED',
@@ -227,13 +265,7 @@ module.exports = function registerGatewayRoutes(app, deps) {
         package_name: slot.package_name,
         session_ticket: sessionTicket,
         expires_at: new Date(Date.now() + ttlMs).toISOString(),
-        payloads: {
-          so_url: slot.so_url ? `/api/gateway/payload/${slot.slug}?type=so` : null,
-          aar_url: slot.upstream_aar_url ? `/api/gateway/payload/${slot.slug}?type=aar` : null,
-          algorithm: slot.encryption_algo || 'AES-256-GCM',
-          key_version: slot.key_version || 1,
-          decryption_key: plainDecryptionKey
-        },
+        payloads: payloadsObj,
         vendor_meta: normalized.vendorMeta
       });
     } catch (e) {
