@@ -11,11 +11,73 @@ const {
 
 const consumedTickets = new Map();
 const upstreamCache = new Map();
+const slotCache = new Map();
+const bansCache = { ts: 0, byDevice: new Map() };
+const SLOT_CACHE_TTL_MS = 60 * 1000;
+const BANS_CACHE_TTL_MS = 30 * 1000;
+const VERBOSE_GW_LOGS = process.env.GATEWAY_VERBOSE_LOGS === '1';
+
+function invalidateSlotCache() {
+  slotCache.clear();
+}
+
+function resolveR2CdnUrl(rawUrl, ttlMs = 2 * 60 * 1000) {
+  const s = String(rawUrl || '').trim();
+  const m = s.match(/^(?:r2|b2):\/\/so\/([^/]+)\/(.+)$/i);
+  const secret = process.env.FS_UPLOAD_SECRET || '';
+  if (!m || !secret) return '';
+  const obj = `so/${m[1]}/${m[2]}`;
+  const exp = Date.now() + ttlMs;
+  const sig = crypto.createHmac('sha256', secret).update(`${obj}:${exp}`).digest('hex');
+  return `https://featurestic-b2-cdn.featurestic-cdn.workers.dev/fs?p=${encodeURIComponent(obj)}&exp=${exp}&sig=${sig}`;
+}
+
+async function getSlotCached(sql, { slug, pkg }) {
+  const now = Date.now();
+  const key = slug ? `slug:${slug}` : `pkg:${pkg}`;
+  const hit = slotCache.get(key);
+  if (hit && hit.exp > now) return hit.slot;
+  const rows = slug
+    ? await sql`SELECT * FROM shield_loaders WHERE slug = ${slug} LIMIT 1`
+    : await sql`SELECT * FROM shield_loaders WHERE package_name = ${pkg} ORDER BY COALESCE(active, TRUE) DESC, updated_at DESC LIMIT 1`;
+  const slot = rows[0] || null;
+  if (slot) {
+    slotCache.set(`slug:${slot.slug}`, { slot, exp: now + SLOT_CACHE_TTL_MS });
+    if (slot.package_name && !slug) slotCache.set(`pkg:${slot.package_name}`, { slot, exp: now + SLOT_CACHE_TTL_MS });
+  }
+  return slot;
+}
+
+async function getBanCached(sql, devId, slug) {
+  const now = Date.now();
+  if (now - bansCache.ts > BANS_CACHE_TTL_MS) {
+    const rows = await sql`SELECT device_id, loader_slug, reason FROM shield_bans WHERE expires_at IS NULL OR expires_at > NOW()`;
+    const map = new Map();
+    for (const r of rows) {
+      const list = map.get(r.device_id) || [];
+      list.push({ loader_slug: r.loader_slug || '', reason: r.reason || '' });
+      map.set(r.device_id, list);
+    }
+    bansCache.byDevice = map;
+    bansCache.ts = now;
+  }
+  const entries = bansCache.byDevice.get(devId);
+  if (!entries) return null;
+  return entries.find((e) => e.loader_slug === '' || e.loader_slug === slug) || null;
+}
+
+function logSecurityEvent(sql, entry) {
+  if (!VERBOSE_GW_LOGS && entry.status === 'SUCCESS') return;
+  Promise.resolve(logGateway(sql, entry)).catch(() => {});
+}
 
 function markTicketConsumedLocal(key) {
   const now = Date.now();
-  for (const [k, exp] of consumedTickets.entries()) {
-    if (exp < now) consumedTickets.delete(k);
+  if (consumedTickets.size > 5000) {
+    for (const [k, exp] of consumedTickets.entries()) {
+      if (exp < now) consumedTickets.delete(k);
+    }
+    if (consumedTickets.size > 20000) consumedTickets.clear();
   }
   consumedTickets.set(key, now + 10 * 60 * 1000);
 }
@@ -141,6 +203,7 @@ module.exports = function registerGatewayRoutes(app, deps) {
         SET decryption_key_enc = ${encKey}, key_version = COALESCE(key_version, 1) + 1, key_rotated_at = NOW(), updated_at = NOW()
         WHERE slug = ${slotId} RETURNING slug AS slot_id, key_version, key_rotated_at`;
       if (!rows.length) return res.status(404).json({ ok: false, error: 'Loader slot not found' });
+      invalidateSlotCache();
       await audit(req.admin.username, 'GATEWAY_KEY_ROTATE', `slot=${slotId} key_version=${rows[0].key_version}`, req);
       res.json({ ok: true, slot_id: rows[0].slot_id, key_version: rows[0].key_version, key_rotated_at: rows[0].key_rotated_at });
     } catch (e) {
@@ -162,7 +225,7 @@ module.exports = function registerGatewayRoutes(app, deps) {
   });
 
   // ===== Loader Reverse Proxy: Step 1 (Auth & Key Release) =====
-  app.post('/api/gateway/auth', rateLimit('gw-auth', 60, 60 * 1000), async (req, res) => {
+  app.post('/api/gateway/auth', rateLimit('gw-auth', 120, 60 * 1000), async (req, res) => {
     const ip = String(req.ip || req.socket?.remoteAddress || '');
     const b = req.body || {};
     const authKey = String(b.key || b.license_key || '').trim();
@@ -171,39 +234,34 @@ module.exports = function registerGatewayRoutes(app, deps) {
     const devId = deviceIdFrom(req);
 
     if (!isTlsRequest(req)) {
-      await logGateway(sql, { slotId: requestedSlot, packageName: pkg, deviceId: devId, stage: 'TLS_CHECK', status: 'ERROR', errorCode: 'GW_TLS_REQUIRED', message: 'HTTPS/TLS required', ip });
+      logSecurityEvent(sql, { slotId: requestedSlot, packageName: pkg, deviceId: devId, stage: 'TLS_CHECK', status: 'ERROR', errorCode: 'GW_TLS_REQUIRED', message: 'HTTPS/TLS required', ip });
       return res.status(403).json({ ok: false, code: 'GW_TLS_REQUIRED', error: 'TLS (HTTPS) connection required' });
     }
     if (!authKey || !pkg) {
-      await logGateway(sql, { slotId: requestedSlot, packageName: pkg, deviceId: devId, stage: 'INPUT_VALIDATE', status: 'ERROR', errorCode: 'GW_INVALID_REQUEST', message: 'Missing key or package_name', ip });
+      logSecurityEvent(sql, { slotId: requestedSlot, packageName: pkg, deviceId: devId, stage: 'INPUT_VALIDATE', status: 'ERROR', errorCode: 'GW_INVALID_REQUEST', message: 'Missing key or package_name', ip });
       return res.status(400).json({ ok: false, code: 'GW_INVALID_REQUEST', error: 'key and package_name are required' });
     }
 
     try {
-      const slots = requestedSlot
-        ? await sql`SELECT * FROM shield_loaders WHERE slug = ${requestedSlot} LIMIT 1`
-        : await sql`SELECT * FROM shield_loaders WHERE package_name = ${pkg} ORDER BY COALESCE(active, TRUE) DESC, updated_at DESC LIMIT 1`;
+      const slot = await getSlotCached(sql, { slug: requestedSlot || null, pkg });
 
-      if (!slots.length) {
-        await logGateway(sql, { slotId: requestedSlot, packageName: pkg, deviceId: devId, stage: 'SLOT_LOOKUP', status: 'ERROR', errorCode: 'GW_SLOT_NOT_FOUND', message: 'No loader slot configured', ip });
+      if (!slot) {
+        logSecurityEvent(sql, { slotId: requestedSlot, packageName: pkg, deviceId: devId, stage: 'SLOT_LOOKUP', status: 'ERROR', errorCode: 'GW_SLOT_NOT_FOUND', message: 'No loader slot configured', ip });
         return res.status(404).json({ ok: false, code: 'GW_SLOT_NOT_FOUND', error: 'No gateway slot configured' });
       }
-      const slot = slots[0];
       const isActive = slot.active === undefined ? true : Boolean(slot.active);
       if (slot.package_name !== pkg) {
-        await logGateway(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'SLOT_LOOKUP', status: 'ERROR', errorCode: 'GW_PACKAGE_MISMATCH', message: `Expected ${slot.package_name}, got ${pkg}`, ip });
+        logSecurityEvent(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'SLOT_LOOKUP', status: 'ERROR', errorCode: 'GW_PACKAGE_MISMATCH', message: `Expected ${slot.package_name}, got ${pkg}`, ip });
         return res.status(403).json({ ok: false, code: 'GW_PACKAGE_MISMATCH', error: 'Package binding mismatch' });
       }
       if (!isActive) {
-        await logGateway(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'SLOT_LOOKUP', status: 'BLOCKED', errorCode: 'GW_SLOT_DISABLED', message: 'Loader slot is disabled', ip });
+        logSecurityEvent(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'SLOT_LOOKUP', status: 'BLOCKED', errorCode: 'GW_SLOT_DISABLED', message: 'Loader slot is disabled', ip });
         return res.status(403).json({ ok: false, code: 'GW_SLOT_DISABLED', error: 'Loader slot is currently disabled' });
       }
 
-      const bans = await sql`SELECT reason FROM shield_bans
-        WHERE device_id = ${devId} AND (loader_slug = '' OR loader_slug = ${slot.slug})
-        AND (expires_at IS NULL OR expires_at > NOW()) LIMIT 1`;
-      if (bans.length) {
-        await logGateway(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'BAN_CHECK', status: 'BLOCKED', errorCode: 'GW_DEVICE_BANNED', message: bans[0].reason || 'Banned', ip });
+      const ban = await getBanCached(sql, devId, slot.slug);
+      if (ban) {
+        logSecurityEvent(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'BAN_CHECK', status: 'BLOCKED', errorCode: 'GW_DEVICE_BANNED', message: ban.reason || 'Banned', ip });
         return res.status(403).json({ ok: false, code: 'GW_DEVICE_BANNED', error: 'Device is banned' });
       }
 
@@ -273,11 +331,11 @@ module.exports = function registerGatewayRoutes(app, deps) {
       } catch (netErr) {
         const isTimeout = netErr.name === 'TimeoutError' || netErr.name === 'AbortError';
         const errCode = isTimeout ? 'GW_UPSTREAM_TIMEOUT' : 'GW_UPSTREAM_ERROR';
-        await logGateway(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'VENDOR_AUTH', status: 'ERROR', errorCode: errCode, message: netErr.message, ip });
+        logSecurityEvent(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'VENDOR_AUTH', status: 'ERROR', errorCode: errCode, message: netErr.message, ip });
         return res.status(isTimeout ? 504 : 502).json({ ok: false, code: errCode, error: 'Upstream authentication panel unreachable' });
       }
       if (!normalized.approved) {
-        await logGateway(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'VENDOR_AUTH', status: 'DENIED', errorCode: 'GW_AUTH_REJECTED', message: normalized.message, ip });
+        logSecurityEvent(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'VENDOR_AUTH', status: 'DENIED', errorCode: 'GW_AUTH_REJECTED', message: normalized.message, ip });
         return res.status(401).json({
           ok: false,
           code: 'GW_AUTH_REJECTED',
@@ -293,16 +351,21 @@ module.exports = function registerGatewayRoutes(app, deps) {
 
       const ttlMs = 2 * 60 * 1000;
       const jti = crypto.randomBytes(12).toString('hex');
-      const oneTimeKeyHex = crypto.randomBytes(32).toString('hex');
-      const ek = encryptKeyAtRest(oneTimeKeyHex, SESSION_SECRET);
+      const cdnCapable = Boolean(b.cdn_capable);
+      const cdnSoUrl = cdnCapable ? resolveR2CdnUrl(slot.so_url, ttlMs) : '';
+      const useEdgeCdn = Boolean(cdnSoUrl && /^[0-9a-fA-F]{64}$/.test(plainDecryptionKey));
+
+      const oneTimeKeyHex = useEdgeCdn ? plainDecryptionKey : crypto.randomBytes(32).toString('hex');
+      const ek = useEdgeCdn ? '' : encryptKeyAtRest(oneTimeKeyHex, SESSION_SECRET);
       const sessionTicket = ticket({ k: 'gw', jti, s: slot.slug, p: slot.package_name, d: devId, ek }, ttlMs, SESSION_SECRET);
-      await logGateway(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'KEY_RELEASE', status: 'SUCCESS', errorCode: 'GW_AUTH_APPROVED', message: `One-time ticket ${jti} issued`, ip });
+      logSecurityEvent(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'KEY_RELEASE', status: 'SUCCESS', errorCode: 'GW_AUTH_APPROVED', message: `${useEdgeCdn ? 'CDN' : 'One-time'} ticket ${jti} issued`, ip });
 
       const payloadsObj = {
-        so_url: slot.so_url ? `/api/gateway/payload/${slot.slug}?type=so` : null,
-        aar_url: slot.upstream_aar_url ? `/api/gateway/payload/${slot.slug}?type=aar` : null,
+        so_url: useEdgeCdn ? cdnSoUrl : (slot.so_url ? `/api/gateway/payload/${slot.slug}?type=so` : null),
+        aar_url: (slot.upstream_aar_url && !useEdgeCdn) ? `/api/gateway/payload/${slot.slug}?type=aar` : null,
         algorithm: slot.encryption_algo || 'AES-256-GCM',
-        key_version: slot.key_version || 1
+        key_version: slot.key_version || 1,
+        delivery: useEdgeCdn ? 'edge-cdn' : 'proxy'
       };
 
       const clientPubHex = String(b.client_pubkey || '').trim();
@@ -347,13 +410,13 @@ module.exports = function registerGatewayRoutes(app, deps) {
         vendor_meta: normalized.vendorMeta
       });
     } catch (e) {
-      await logGateway(sql, { slotId: requestedSlot, packageName: pkg, deviceId: devId, stage: 'GATEWAY_INTERNAL', status: 'ERROR', errorCode: 'GW_INTERNAL_ERROR', message: e.message, ip });
+      logSecurityEvent(sql, { slotId: requestedSlot, packageName: pkg, deviceId: devId, stage: 'GATEWAY_INTERNAL', status: 'ERROR', errorCode: 'GW_INTERNAL_ERROR', message: e.message, ip });
       return res.status(500).json({ ok: false, code: 'GW_INTERNAL_ERROR', error: 'Internal gateway error' });
     }
   });
 
-  // ===== Loader Reverse Proxy: Step 2 (Encrypted Payload Streaming) =====
-  app.get('/api/gateway/payload/:slotId', rateLimit('gw-payload', 60, 60 * 1000), async (req, res) => {
+  // ===== Loader Reverse Proxy: Step 2 (Encrypted Payload Streaming - Legacy Fallback) =====
+  app.get('/api/gateway/payload/:slotId', rateLimit('gw-payload', 120, 60 * 1000), async (req, res) => {
     const ip = String(req.ip || req.socket?.remoteAddress || '');
     const slotId = String(req.params.slotId || '').trim().toLowerCase();
     const payloadType = String(req.query.type || 'so').toLowerCase() === 'aar' ? 'aar' : 'so';
@@ -366,39 +429,31 @@ module.exports = function registerGatewayRoutes(app, deps) {
     const tok = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : String(req.headers['x-gateway-ticket'] || '').trim();
     const t = readTicket(tok, SESSION_SECRET);
     if (!t || t.k !== 'gw' || t.s !== slotId) {
-      await logGateway(sql, { slotId, stage: 'PAYLOAD_PROXY', status: 'DENIED', errorCode: 'GW_INVALID_TICKET', message: 'Invalid or expired gateway session ticket', ip });
+      logSecurityEvent(sql, { slotId, stage: 'PAYLOAD_PROXY', status: 'DENIED', errorCode: 'GW_INVALID_TICKET', message: 'Invalid or expired gateway session ticket', ip });
       return res.status(401).json({ ok: false, code: 'GW_INVALID_TICKET', error: 'Valid gateway session_ticket required' });
     }
 
     try {
       const consumeKey = t.jti ? `${t.jti}:${payloadType}` : '';
-      if (consumeKey) {
-        if (consumedTickets.has(consumeKey)) {
-          return res.status(403).json({ ok: false, code: 'GW_TICKET_CONSUMED', error: 'One-time session ticket already consumed' });
-        }
-        const usedRows = await sql`SELECT id FROM shield_gateway_logs WHERE stage = 'PAYLOAD_CONSUMED' AND error_code = ${consumeKey} LIMIT 1`;
-        if (usedRows.length) {
-          markTicketConsumedLocal(consumeKey);
-          return res.status(403).json({ ok: false, code: 'GW_TICKET_CONSUMED', error: 'One-time session ticket already consumed' });
-        }
+      if (consumeKey && consumedTickets.has(consumeKey)) {
+        return res.status(403).json({ ok: false, code: 'GW_TICKET_CONSUMED', error: 'One-time session ticket already consumed' });
       }
 
-      const slots = await sql`SELECT * FROM shield_loaders WHERE slug = ${slotId} LIMIT 1`;
-      if (!slots.length) {
+      const slot = await getSlotCached(sql, { slug: slotId });
+      if (!slot) {
         return res.status(404).json({ ok: false, code: 'GW_SLOT_NOT_FOUND', error: 'Loader slot not found' });
       }
-      const slot = slots[0];
       if (slot.active === false) {
-        await logGateway(sql, { slotId, packageName: slot.package_name, deviceId: t.d, stage: 'PAYLOAD_PROXY', status: 'BLOCKED', errorCode: 'GW_SLOT_DISABLED', message: 'Slot disabled', ip });
+        logSecurityEvent(sql, { slotId, packageName: slot.package_name, deviceId: t.d, stage: 'PAYLOAD_PROXY', status: 'BLOCKED', errorCode: 'GW_SLOT_DISABLED', message: 'Slot disabled', ip });
         return res.status(403).json({ ok: false, code: 'GW_SLOT_DISABLED', error: 'Loader slot disabled' });
       }
 
       const rawUrl = payloadType === 'aar' ? slot.upstream_aar_url : slot.so_url;
       let targetUrl;
       try {
-        targetUrl = validateHttpsUrl(rawUrl, false);
+        targetUrl = resolveR2CdnUrl(rawUrl, 5 * 60 * 1000) || validateHttpsUrl(rawUrl, false);
       } catch (uErr) {
-        await logGateway(sql, { slotId, packageName: slot.package_name, deviceId: t.d, stage: 'PAYLOAD_PROXY', status: 'ERROR', errorCode: 'GW_UPSTREAM_MISSING', message: uErr.message, ip });
+        logSecurityEvent(sql, { slotId, packageName: slot.package_name, deviceId: t.d, stage: 'PAYLOAD_PROXY', status: 'ERROR', errorCode: 'GW_UPSTREAM_MISSING', message: uErr.message, ip });
         return res.status(404).json({ ok: false, code: 'GW_UPSTREAM_MISSING', error: `No valid ${payloadType} upstream URL configured` });
       }
 
@@ -462,9 +517,8 @@ module.exports = function registerGatewayRoutes(app, deps) {
       if (t.jti) {
         const consumeKey = `${t.jti}:${payloadType}`;
         markTicketConsumedLocal(consumeKey);
-        await logGateway(sql, { slotId, packageName: slot.package_name, deviceId: t.d, stage: 'PAYLOAD_CONSUMED', status: 'SUCCESS', errorCode: consumeKey, message: `Consumed one-time ${payloadType} (${buf.length} bytes)`, ip });
       }
-      await logGateway(sql, { slotId, packageName: slot.package_name, deviceId: t.d, stage: 'PAYLOAD_PROXY', status: 'SUCCESS', errorCode: 'GW_PAYLOAD_SERVED', message: `Served ${payloadType} (${buf.length} bytes)`, ip });
+      logSecurityEvent(sql, { slotId, packageName: slot.package_name, deviceId: t.d, stage: 'PAYLOAD_PROXY', status: 'SUCCESS', errorCode: 'GW_PAYLOAD_SERVED', message: `Served ${payloadType} (${buf.length} bytes)`, ip });
 
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.setHeader('Pragma', 'no-cache');
@@ -473,8 +527,9 @@ module.exports = function registerGatewayRoutes(app, deps) {
       res.setHeader('Content-Disposition', `attachment; filename="${slot.slug}.${payloadType}"`);
       return res.send(buf);
     } catch (e) {
-      await logGateway(sql, { slotId, packageName: t.p, deviceId: t.d, stage: 'PAYLOAD_PROXY', status: 'ERROR', errorCode: 'GW_PROXY_FAILED', message: e.message, ip });
+      logSecurityEvent(sql, { slotId, packageName: t.p, deviceId: t.d, stage: 'PAYLOAD_PROXY', status: 'ERROR', errorCode: 'GW_PROXY_FAILED', message: e.message, ip });
       return res.status(502).json({ ok: false, code: 'GW_PROXY_FAILED', error: 'Failed to proxy encrypted payload' });
     }
   });
 };
+module.exports.invalidateSlotCache = invalidateSlotCache;

@@ -45,27 +45,30 @@ let _ready = null;
 async function initDb() {
   if (_ready) return _ready;
   _ready = (async () => {
-    // Fast path: skip ~10 DDL round-trips on every cold start.
+    // Fast path: schema already initialized — skip 24 DDL round-trips on every cold start.
+    // Set RUN_MIGRATIONS=1 in env to force idempotent ALTER/CREATE checks after schema changes.
     const probe = await sql`SELECT to_regclass('public.shield_loaders') AS tbl`;
     if (probe[0]?.tbl) {
-      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS connect_secret TEXT DEFAULT ''`;
-      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS owner_telegram_id TEXT DEFAULT ''`;
-      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS upstream_aar_url TEXT DEFAULT ''`;
-      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS encryption_algo VARCHAR(32) DEFAULT 'AES-256-GCM'`;
-      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS decryption_key_enc TEXT DEFAULT ''`;
-      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS key_version INT DEFAULT 1`;
-      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS key_rotated_at TIMESTAMPTZ DEFAULT NOW()`;
-      await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS active BOOLEAN DEFAULT TRUE`;
-      await sql`CREATE TABLE IF NOT EXISTS shield_bot_sessions (
-        telegram_id TEXT PRIMARY KEY,
-        selected_slug TEXT DEFAULT '',
-        selected_slot TEXT DEFAULT '1',
-        updated_at TIMESTAMPTZ DEFAULT NOW()
-      )`;
-      await sql`ALTER TABLE shield_logs ADD COLUMN IF NOT EXISTS tag VARCHAR(32) DEFAULT 'info'`;
-      await sql`CREATE INDEX IF NOT EXISTS idx_shield_logs_tag ON shield_logs(tag, id DESC)`;
-      await migrateLoaderIsolation();
-      await ensureGatewayTables();
+      if (process.env.RUN_MIGRATIONS === '1') {
+        await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS connect_secret TEXT DEFAULT ''`;
+        await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS owner_telegram_id TEXT DEFAULT ''`;
+        await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS upstream_aar_url TEXT DEFAULT ''`;
+        await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS encryption_algo VARCHAR(32) DEFAULT 'AES-256-GCM'`;
+        await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS decryption_key_enc TEXT DEFAULT ''`;
+        await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS key_version INT DEFAULT 1`;
+        await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS key_rotated_at TIMESTAMPTZ DEFAULT NOW()`;
+        await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS active BOOLEAN DEFAULT TRUE`;
+        await sql`CREATE TABLE IF NOT EXISTS shield_bot_sessions (
+          telegram_id TEXT PRIMARY KEY,
+          selected_slug TEXT DEFAULT '',
+          selected_slot TEXT DEFAULT '1',
+          updated_at TIMESTAMPTZ DEFAULT NOW()
+        )`;
+        await sql`ALTER TABLE shield_logs ADD COLUMN IF NOT EXISTS tag VARCHAR(32) DEFAULT 'info'`;
+        await sql`CREATE INDEX IF NOT EXISTS idx_shield_logs_tag ON shield_logs(tag, id DESC)`;
+        await migrateLoaderIsolation();
+        await ensureGatewayTables();
+      }
       return;
     }
     await sql`CREATE TABLE IF NOT EXISTS shield_admins (

@@ -262,6 +262,7 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
     ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=EXCLUDED.sdk_key, connect_secret=EXCLUDED.connect_secret, so_url=EXCLUDED.so_url, so_url2=EXCLUDED.so_url2, upstream_aar_url=EXCLUDED.upstream_aar_url, encryption_algo=EXCLUDED.encryption_algo, decryption_key_enc=EXCLUDED.decryption_key_enc, active=EXCLUDED.active, sock_url=EXCLUDED.sock_url, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, owner_telegram_id=EXCLUDED.owner_telegram_id, updated_at=NOW()
   `;
   await audit(req.admin.username, 'LOADER_SAVED', `${slug} pkg=${pkg} active=${active}`, req);
+  require('./src/gatewayRoutes').invalidateSlotCache();
   res.json({ ok: true, slug, active });
 });
 
@@ -271,12 +272,14 @@ app.patch('/api/loaders/:slug/toggle', requireAuth, async (req, res) => {
     WHERE slug = ${slug} RETURNING slug, active`;
   if (!rows.length) return res.status(404).json({ error: 'Loader not found' });
   await audit(req.admin.username, 'LOADER_TOGGLED', `${slug} active=${rows[0].active}`, req);
+  require('./src/gatewayRoutes').invalidateSlotCache();
   res.json({ ok: true, slug: rows[0].slug, active: rows[0].active });
 });
 
 app.delete('/api/loaders/:slug', requireAuth, async (req, res) => {
   await sql`DELETE FROM shield_loaders WHERE slug = ${req.params.slug}`;
   await audit(req.admin.username, 'LOADER_DELETED', req.params.slug, req);
+  require('./src/gatewayRoutes').invalidateSlotCache();
   res.json({ ok: true });
 });
 
@@ -641,6 +644,7 @@ async function applySlotValue(slug, slot, value) {
   } else if (slot === 'sock') {
     await sql`UPDATE shield_loaders SET sock_url = ${value}, updated_at = NOW() WHERE slug = ${slug}`;
   }
+  require('./src/gatewayRoutes').invalidateSlotCache();
 }
 
 async function uploadBotPayloadToR2(slug, slot, buf) {
