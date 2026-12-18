@@ -110,9 +110,12 @@ async function requireAuth(req, res, next) {
 
   if (apiKey.startsWith('fgp_')) {
     const keyHash = crypto.createHash('sha256').update(apiKey).digest('hex');
-    const rows = await sql`SELECT id, name, created_by, revoked FROM shield_api_keys WHERE key_hash = ${keyHash} LIMIT 1`;
+    const rows = await sql`SELECT id, name, created_by, revoked, expires_at FROM shield_api_keys WHERE key_hash = ${keyHash} LIMIT 1`;
     if (!rows.length || rows[0].revoked) {
       return res.status(401).json({ error: 'Invalid or revoked API key' });
+    }
+    if (rows[0].expires_at && new Date(rows[0].expires_at).getTime() <= Date.now()) {
+      return res.status(401).json({ error: 'API key expired' });
     }
     await sql`UPDATE shield_api_keys SET last_used_at = NOW() WHERE id = ${rows[0].id}`.catch(() => {});
     req.admin = { username: rows[0].created_by, role: 'admin', apiKeyName: rows[0].name };
@@ -167,28 +170,40 @@ app.get('/api/me', requireAuth, (req, res) => res.json({ user: req.admin }));
 
 // ===== Admin API Keys (Programmatic Full Access) =====
 app.get('/api/api-keys', requireAuth, async (_req, res) => {
-  const keys = await sql`SELECT id, name, key_prefix, created_by, revoked, last_used_at, created_at
+  const keys = await sql`SELECT id, name, key_prefix, created_by, revoked, expires_at, last_used_at, created_at
     FROM shield_api_keys ORDER BY id DESC LIMIT 50`;
   res.json({ ok: true, keys });
 });
 
 app.post('/api/api-keys', requireAuth, async (req, res) => {
   const name = String(req.body?.name || 'AI / Automation Key').trim().slice(0, 64) || 'API Key';
+  const ttlHours = Number(req.body?.ttl_hours || 0);
+  const expiresAt = (Number.isFinite(ttlHours) && ttlHours > 0)
+    ? new Date(Date.now() + ttlHours * 3600 * 1000).toISOString()
+    : null;
   const rawToken = 'fgp_' + crypto.randomBytes(24).toString('base64url');
   const keyPrefix = rawToken.slice(0, 12) + '…';
   const keyHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-  const rows = await sql`INSERT INTO shield_api_keys (name, key_prefix, key_hash, created_by)
-    VALUES (${name}, ${keyPrefix}, ${keyHash}, ${req.admin.username})
-    RETURNING id, name, key_prefix, created_by, created_at`;
-  await audit(req.admin.username, 'API_KEY_CREATED', `${name} (${keyPrefix})`, req);
+  const rows = await sql`INSERT INTO shield_api_keys (name, key_prefix, key_hash, created_by, expires_at)
+    VALUES (${name}, ${keyPrefix}, ${keyHash}, ${req.admin.username}, ${expiresAt})
+    RETURNING id, name, key_prefix, created_by, expires_at, created_at`;
+  await audit(req.admin.username, 'API_KEY_CREATED', `${name} (${keyPrefix}) ttl=${ttlHours || 'never'}h`, req);
   res.json({ ok: true, key: rows[0], token: rawToken });
+});
+
+app.post('/api/api-keys/:id/revoke', requireAuth, async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isFinite(id)) return res.status(400).json({ error: 'Invalid key id' });
+  await sql`UPDATE shield_api_keys SET revoked = TRUE WHERE id = ${id}`;
+  await audit(req.admin.username, 'API_KEY_REVOKED', `id=${id}`, req);
+  res.json({ ok: true });
 });
 
 app.delete('/api/api-keys/:id', requireAuth, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (!Number.isFinite(id)) return res.status(400).json({ error: 'Invalid key id' });
-  await sql`UPDATE shield_api_keys SET revoked = TRUE WHERE id = ${id}`;
-  await audit(req.admin.username, 'API_KEY_REVOKED', `id=${id}`, req);
+  await sql`DELETE FROM shield_api_keys WHERE id = ${id}`;
+  await audit(req.admin.username, 'API_KEY_DELETED', `id=${id}`, req);
   res.json({ ok: true });
 });
 
@@ -275,9 +290,15 @@ app.post('/api/debug-devices', requireAuth, async (req, res) => {
 });
 
 app.delete('/api/debug-devices/:id', requireAuth, async (req, res) => {
-  const loaderSlug = String(req.query.loaderSlug || 'rdx').trim().toLowerCase() || 'rdx';
-  await sql`DELETE FROM shield_debug_devices WHERE loader_slug = ${loaderSlug} AND device_id = ${req.params.id}`;
-  await audit(req.admin.username, 'DEBUG_DEVICE_REMOVED', `${loaderSlug}:${req.params.id}`, req);
+  const rawSlug = req.query.loaderSlug !== undefined ? String(req.query.loaderSlug) : '';
+  const loaderSlug = rawSlug.trim().toLowerCase();
+  const devId = String(req.params.id || '').trim();
+  if (!loaderSlug || loaderSlug === 'default') {
+    await sql`DELETE FROM shield_debug_devices WHERE device_id = ${devId} AND (loader_slug = '' OR loader_slug = 'default' OR loader_slug = ${loaderSlug})`;
+  } else {
+    await sql`DELETE FROM shield_debug_devices WHERE loader_slug = ${loaderSlug} AND device_id = ${devId}`;
+  }
+  await audit(req.admin.username, 'DEBUG_DEVICE_REMOVED', `${loaderSlug || 'default'}:${devId}`, req);
   res.json({ ok: true });
 });
 

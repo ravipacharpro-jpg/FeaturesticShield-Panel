@@ -34,7 +34,7 @@
   .btn.dgr:hover{background:rgba(255,59,48,.16)}
   .btn.sm{padding:6px 11px;font-size:12px;border-radius:9px}
   .shell{display:flex;min-height:100vh}
-  .sidebar{position:fixed;inset:0 auto 0 0;width:244px;background:var(--surface);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);border-right:1px solid var(--border);padding:18px 12px;display:flex;flex-direction:column;z-index:30;transition:transform .26s var(--ease)}
+  .sidebar{position:fixed;inset:0 auto 0 0;width:244px;background:rgba(255,255,255,.97);border-right:1px solid var(--border);padding:18px 12px;display:flex;flex-direction:column;z-index:30;transition:transform .2s var(--ease)}
   .logo{display:flex;align-items:center;gap:10px;padding:6px 8px 16px;border-bottom:1px solid var(--border);margin-bottom:10px}
   .logo i{display:flex;width:36px;height:36px;border-radius:10px;background:var(--accent);align-items:center;justify-content:center;color:#fff;font-style:normal;font-weight:700;font-size:13px;box-shadow:0 4px 12px rgba(0,122,255,.22)}
   .logo strong{display:block;font-size:14px;font-weight:700;letter-spacing:-.01em}.logo span{font-size:11px;color:var(--muted)}
@@ -45,7 +45,7 @@
   .nav button.active{background:rgba(0,122,255,.11);color:var(--accent);font-weight:600}
   .spacer{flex:1}.foot{padding:10px 8px;border-top:1px solid var(--border);font-size:11px;color:var(--muted)}
   .main{margin-left:244px;display:flex;flex-direction:column;min-width:0;flex:1}
-  .top{position:sticky;top:0;z-index:20;height:56px;background:var(--surface);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);border-bottom:1px solid var(--border);padding:0 22px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .top{position:sticky;top:0;z-index:20;height:56px;background:rgba(255,255,255,.96);border-bottom:1px solid var(--border);padding:0 22px;display:flex;align-items:center;justify-content:space-between;gap:12px}
   .top strong{font-size:16px;font-weight:600;letter-spacing:-.01em}.top small{display:block;color:var(--muted);font-size:11px}
   .menu{display:none;padding:7px;border:1px solid var(--border);border-radius:9px;background:#fff}
   .content{padding:22px;max-width:1180px;width:100%;margin:0 auto}
@@ -218,16 +218,25 @@
       </section>
 
       <section data-pane="apikeys" class="card">
-        <h2>API Keys</h2><div class="sub">Generate full-access tokens (<span class="mono">fgp_...</span>) for AI agents and CI/CD</div>
+        <h2>API Keys</h2><div class="sub">Generate full-access tokens (<span class="mono">fgp_...</span>) with optional expiry</div>
         <div class="row" style="margin-bottom:14px">
-          <input id="apiKeyName" class="input" type="text" placeholder="Key label (e.g. AI Control Key)" style="flex:1;min-width:200px" />
+          <input id="apiKeyName" class="input" type="text" placeholder="Key label (e.g. AI Control Key)" style="flex:1;min-width:180px" />
+          <select id="apiKeyTtl" class="select" style="width:auto;min-width:130px" onchange="document.getElementById('apiKeyCustomHrs').classList.toggle('hidden',this.value!=='custom')">
+            <option value="0">Never Expires</option>
+            <option value="1">1 Hour</option>
+            <option value="24">24 Hours</option>
+            <option value="168">7 Days</option>
+            <option value="720">30 Days</option>
+            <option value="custom">Custom (Hours)</option>
+          </select>
+          <input id="apiKeyCustomHrs" class="input hidden" type="text" placeholder="Hours (e.g. 12)" style="width:120px" />
           <button class="btn icon-btn" onclick="createApiKey()"><svg class="ico"><use href="#i-key"/></svg> Generate Key</button>
         </div>
         <div id="newApiKeyBanner" class="key-banner hidden">
           <div><strong style="font-size:12px">Copy your new API key now (shown once):</strong><div id="newApiKeyVal" class="mono" style="font-size:12px;margin-top:3px;word-break:break-all"></div></div>
           <button class="btn sec sm" onclick="copyNewApiKey()">Copy</button>
         </div>
-        <div class="tw"><table><thead><tr><th>Name</th><th>Prefix</th><th>Created By</th><th>Status</th><th>Last Used</th><th>Action</th></tr></thead><tbody id="apiKeysBody"></tbody></table></div>
+        <div class="tw"><table><thead><tr><th>Name</th><th>Prefix</th><th>Status</th><th>Expires</th><th>Last Used</th><th>Actions</th></tr></thead><tbody id="apiKeysBody"></tbody></table></div>
       </section>
 
       <section data-pane="logs" class="card">
@@ -319,10 +328,10 @@ async function boot(){
   const d=await api('/api/state');
   loaders=d.loaders||[];
   document.getElementById('sLoaders').textContent=loaders.length;
-  document.getElementById('sShield').textContent=loaders.filter(l=>l.block_on_tamper).length;
+  document.getElementById('sShield').textContent=loaders.filter(l=>l.active!==false).length;
   document.getElementById('sDevices').textContent=(d.debugDevices||[]).length;
   document.getElementById('sLogs').textContent=d.stats?.logs||0;
-  renderLoaders();renderDevices(d.debugDevices||[]);loadLogs();loadAudit();loadGatewayLogs();loadApiKeys();loadSettings();applyTab('overview');
+  renderLoaders();renderDevices(d.debugDevices||[]);loadLogs();applyTab('overview');
 }
 function renderLoaders(){
   document.getElementById('loadersBody').innerHTML=loaders.map(l=>`
@@ -382,7 +391,7 @@ async function soTicket(slug){
   catch(e){toast(e.message)}
 }
 function renderDevices(list){
-  document.getElementById('devicesBody').innerHTML=list.length?list.map(d=>`<div class="row" style="justify-content:space-between;padding:9px 0;border-top:1px solid var(--border)"><span><span class="tag-badge tag-sdk" style="margin-right:8px">${esc(d.loader_slug||'default')}</span><span class="mono">${esc(d.device_id)}</span></span><button class="btn dgr sm" data-ddev="${esc(d.loader_slug||'default')}|${esc(d.device_id)}">Remove</button></div>`).join(''):'<div style="color:var(--muted);font-size:13px">No debug devices.</div>';
+  document.getElementById('devicesBody').innerHTML=list.length?list.map(d=>`<div class="row" style="justify-content:space-between;padding:9px 0;border-top:1px solid var(--border)"><span><span class="tag-badge tag-sdk" style="margin-right:8px">${esc(d.loader_slug||'default')}</span><span class="mono">${esc(d.device_id)}</span></span><button class="btn dgr sm" data-ddev="${esc(d.loader_slug??'')}|${esc(d.device_id)}">Revoke</button></div>`).join(''):'<div style="color:var(--muted);font-size:13px">No debug devices.</div>';
 }
 let _logsCache = [];
 function tagClass(tag){
@@ -453,6 +462,11 @@ function applyTab(tab, btn){
   const crumb=document.getElementById('crumb'); if(crumb&&active)crumb.textContent=active.textContent.trim();
   document.querySelectorAll('[data-pane]').forEach(p=>p.classList.toggle('hidden',p.dataset.pane!==tab));
   document.getElementById('sidebar')?.classList.remove('open');
+  if(tab==='configured')loadGatewayLogs();
+  else if(tab==='apikeys')loadApiKeys();
+  else if(tab==='audit')loadAudit();
+  else if(tab==='settings')loadSettings();
+  else if(tab==='logs')loadLogs();
 }
 let _auditCache=[];
 async function loadAudit(){
@@ -545,21 +559,32 @@ async function loadGatewayLogs(){
 async function loadApiKeys(){
   try{
     const d=await api('/api/api-keys');
-    document.getElementById('apiKeysBody').innerHTML=(d.keys||[]).map(k=>`
+    document.getElementById('apiKeysBody').innerHTML=(d.keys||[]).map(k=>{
+      const exp=k.expires_at?new Date(k.expires_at):null;
+      const isExp=exp && exp.getTime()<=Date.now();
+      const statusText=k.revoked?'REVOKED':(isExp?'EXPIRED':'ACTIVE');
+      const statusOff=k.revoked||isExp;
+      return `
       <tr>
         <td><strong>${esc(k.name)}</strong></td>
         <td class="mono">${esc(k.key_prefix)}</td>
-        <td>${esc(k.created_by)}</td>
-        <td><span class="pill ${k.revoked?'off':''}">${k.revoked?'REVOKED':'ACTIVE'}</span></td>
-        <td class="mono" style="font-size:11px">${esc(k.last_used_at||'Never')}</td>
-        <td>${k.revoked?'':`<button class="btn dgr sm" onclick="revokeApiKey(${k.id})">Revoke</button>`}</td>
-      </tr>`).join('')||'<tr><td colspan="6" style="color:var(--muted)">No API keys generated yet.</td></tr>';
+        <td><span class="pill ${statusOff?'off':''}">${statusText}</span></td>
+        <td class="mono" style="font-size:11px">${exp?esc(exp.toISOString().replace('T',' ').slice(0,16)):'Never'}</td>
+        <td class="mono" style="font-size:11px">${k.last_used_at?esc(String(k.last_used_at).replace('T',' ').slice(0,16)):'Never'}</td>
+        <td><div class="row">
+          ${k.revoked?'':`<button class="btn sec sm" onclick="revokeApiKey(${k.id})">Revoke</button>`}
+          <button class="btn dgr sm" onclick="deleteApiKey(${k.id})">Delete</button>
+        </div></td>
+      </tr>`;
+    }).join('')||'<tr><td colspan="6" style="color:var(--muted)">No API keys generated yet.</td></tr>';
   }catch(e){console.warn(e)}
 }
 async function createApiKey(){
   try{
     const name=document.getElementById('apiKeyName').value.trim()||'AI Control Key';
-    const d=await api('/api/api-keys',{method:'POST',body:JSON.stringify({name})});
+    const sel=document.getElementById('apiKeyTtl').value;
+    const ttlHours=sel==='custom'?Number(document.getElementById('apiKeyCustomHrs').value.trim()||0):Number(sel||0);
+    const d=await api('/api/api-keys',{method:'POST',body:JSON.stringify({name,ttl_hours:ttlHours})});
     document.getElementById('apiKeyName').value='';
     document.getElementById('newApiKeyVal').textContent=d.token;
     document.getElementById('newApiKeyBanner').classList.remove('hidden');
@@ -572,7 +597,12 @@ function copyNewApiKey(){
   navigator.clipboard?.writeText(v).then(()=>toast('Copied to clipboard')).catch(()=>toast('Select and copy manually'));
 }
 async function revokeApiKey(id){
-  try{await api('/api/api-keys/'+id,{method:'DELETE'});toast('API key revoked');await loadApiKeys();}
+  try{await api('/api/api-keys/'+id+'/revoke',{method:'POST'});toast('API key revoked');await loadApiKeys();}
+  catch(e){toast(e.message)}
+}
+async function deleteApiKey(id){
+  if(!confirm('Permanently delete this API key?'))return;
+  try{await api('/api/api-keys/'+id,{method:'DELETE'});toast('API key deleted');await loadApiKeys();}
   catch(e){toast(e.message)}
 }
 </script>

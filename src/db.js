@@ -7,8 +7,8 @@ const rawUrl = process.env.SHIELD_DATABASE_URL || process.env.DATABASE_URL || ''
 const pool = new Pool({
   connectionString: rawUrl.replace(/([?&])sslmode=[^&]*(&|$)/, (_, p1, p2) => (p2 === '&' ? p1 : '')).replace(/[?&]$/, ''),
   ssl: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'false' ? { rejectUnauthorized: false } : { rejectUnauthorized: true },
-  max: 2,
-  idleTimeoutMillis: 30000,
+  max: 5,
+  idleTimeoutMillis: 15000,
   connectionTimeoutMillis: 10000
 });
 
@@ -178,9 +178,11 @@ async function ensureGatewayTables() {
     key_hash VARCHAR(64) UNIQUE NOT NULL,
     created_by VARCHAR(64) NOT NULL,
     revoked BOOLEAN DEFAULT FALSE,
+    expires_at TIMESTAMPTZ,
     last_used_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ DEFAULT NOW()
   )`;
+  await sql`ALTER TABLE shield_api_keys ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ`;
   await sql`CREATE TABLE IF NOT EXISTS shield_settings (
     key VARCHAR(64) PRIMARY KEY,
     value TEXT DEFAULT '',
