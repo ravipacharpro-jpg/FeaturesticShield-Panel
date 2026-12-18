@@ -105,8 +105,21 @@ async function audit(actor, action, details, req) {
 }
 async function requireAuth(req, res, next) {
   const auth = req.headers.authorization || '';
-  const tok = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-  const data = readTicket(tok, SESSION_SECRET);
+  const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  const apiKey = bearer.startsWith('fgp_') ? bearer : String(req.headers['x-api-key'] || '').trim();
+
+  if (apiKey.startsWith('fgp_')) {
+    const keyHash = crypto.createHash('sha256').update(apiKey).digest('hex');
+    const rows = await sql`SELECT id, name, created_by, revoked FROM shield_api_keys WHERE key_hash = ${keyHash} LIMIT 1`;
+    if (!rows.length || rows[0].revoked) {
+      return res.status(401).json({ error: 'Invalid or revoked API key' });
+    }
+    await sql`UPDATE shield_api_keys SET last_used_at = NOW() WHERE id = ${rows[0].id}`.catch(() => {});
+    req.admin = { username: rows[0].created_by, role: 'admin', apiKeyName: rows[0].name };
+    return next();
+  }
+
+  const data = readTicket(bearer, SESSION_SECRET);
   if (!data || data.k !== 'session') return res.status(401).json({ error: 'Unauthorized' });
   const admins = await sql`SELECT username, role FROM shield_admins WHERE username = ${data.u} LIMIT 1`;
   if (!admins.length) return res.status(401).json({ error: 'Unknown account' });
@@ -151,6 +164,33 @@ app.post('/api/login', rateLimit('login', 10, 15 * 60 * 1000), async (req, res) 
 });
 
 app.get('/api/me', requireAuth, (req, res) => res.json({ user: req.admin }));
+
+// ===== Admin API Keys (Programmatic Full Access) =====
+app.get('/api/api-keys', requireAuth, async (_req, res) => {
+  const keys = await sql`SELECT id, name, key_prefix, created_by, revoked, last_used_at, created_at
+    FROM shield_api_keys ORDER BY id DESC LIMIT 50`;
+  res.json({ ok: true, keys });
+});
+
+app.post('/api/api-keys', requireAuth, async (req, res) => {
+  const name = String(req.body?.name || 'AI / Automation Key').trim().slice(0, 64) || 'API Key';
+  const rawToken = 'fgp_' + crypto.randomBytes(24).toString('base64url');
+  const keyPrefix = rawToken.slice(0, 12) + '…';
+  const keyHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+  const rows = await sql`INSERT INTO shield_api_keys (name, key_prefix, key_hash, created_by)
+    VALUES (${name}, ${keyPrefix}, ${keyHash}, ${req.admin.username})
+    RETURNING id, name, key_prefix, created_by, created_at`;
+  await audit(req.admin.username, 'API_KEY_CREATED', `${name} (${keyPrefix})`, req);
+  res.json({ ok: true, key: rows[0], token: rawToken });
+});
+
+app.delete('/api/api-keys/:id', requireAuth, async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isFinite(id)) return res.status(400).json({ error: 'Invalid key id' });
+  await sql`UPDATE shield_api_keys SET revoked = TRUE WHERE id = ${id}`;
+  await audit(req.admin.username, 'API_KEY_REVOKED', `id=${id}`, req);
+  res.json({ ok: true });
+});
 
 app.get('/api/state', requireAuth, async (_req, res) => {
   const [loaders, devices, stats] = await Promise.all([

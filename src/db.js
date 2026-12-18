@@ -171,6 +171,16 @@ async function ensureGatewayTables() {
     ip VARCHAR(64) DEFAULT ''
   )`;
   await sql`CREATE INDEX IF NOT EXISTS idx_gw_logs_ts ON shield_gateway_logs(id DESC)`;
+  await sql`CREATE TABLE IF NOT EXISTS shield_api_keys (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(64) NOT NULL,
+    key_prefix VARCHAR(24) NOT NULL,
+    key_hash VARCHAR(64) UNIQUE NOT NULL,
+    created_by VARCHAR(64) NOT NULL,
+    revoked BOOLEAN DEFAULT FALSE,
+    last_used_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+  )`;
 }
 
 module.exports = { sql, initDb, pool };
