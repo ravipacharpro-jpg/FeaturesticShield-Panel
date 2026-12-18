@@ -422,6 +422,7 @@ module.exports = function registerGatewayRoutes(app, deps) {
       const jti = crypto.randomBytes(12).toString('hex');
       const cdnCapable = Boolean(b.cdn_capable);
       const cdnSoUrl = cdnCapable ? resolveR2CdnUrl(slot.so_url, ttlMs) : '';
+      const cdnAarUrl = cdnCapable ? resolveR2CdnUrl(slot.upstream_aar_url, ttlMs) : '';
       const useEdgeCdn = Boolean(cdnSoUrl && /^[0-9a-fA-F]{64}$/.test(plainDecryptionKey));
 
       const oneTimeKeyHex = useEdgeCdn ? plainDecryptionKey : crypto.randomBytes(32).toString('hex');
@@ -431,7 +432,7 @@ module.exports = function registerGatewayRoutes(app, deps) {
 
       const payloadsObj = {
         so_url: useEdgeCdn ? cdnSoUrl : (slot.so_url ? `/api/gateway/payload/${slot.slug}?type=so` : null),
-        aar_url: (slot.upstream_aar_url && !useEdgeCdn) ? `/api/gateway/payload/${slot.slug}?type=aar` : null,
+        aar_url: useEdgeCdn ? (cdnAarUrl || null) : (slot.upstream_aar_url ? `/api/gateway/payload/${slot.slug}?type=aar` : null),
         algorithm: slot.encryption_algo || 'AES-256-GCM',
         key_version: slot.key_version || 1,
         delivery: useEdgeCdn ? 'edge-cdn' : 'proxy'
