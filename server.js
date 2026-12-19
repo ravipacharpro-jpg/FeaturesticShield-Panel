@@ -813,6 +813,54 @@ app.post('/api/telegram-webhook', async (req, res) => {
         await tgCall('sendMessage', { chat_id: chatId, text: 'Invalid payload: expected an ELF .so file.' });
         return res.json({ ok: true });
       }
+      const ghToken = process.env.GITHUB_TOKEN || '';
+      if (ghToken && process.env.FS_UPLOAD_SECRET) {
+        const stagingKey = `so/_staging/${crypto.randomBytes(8).toString('hex')}.so`;
+        const stRes = await fetch(`${SO_CDN}/internal/fs-upload?p=${encodeURIComponent(stagingKey)}`, {
+          method: 'PUT',
+          headers: { 'x-fs-secret': process.env.FS_UPLOAD_SECRET, 'Content-Type': 'application/octet-stream' },
+          body: buf,
+          signal: AbortSignal.timeout(25000)
+        });
+        if (!stRes.ok) throw new Error(`Staging R2 upload failed (${stRes.status})`);
+
+        const r2Keys = [];
+        for (const l of targets) {
+          const key = `so/${l.slug}/${meta.file}`;
+          r2Keys.push(key);
+          await applySlotValue(l.slug, sess.selected_slot, `r2://${key}`);
+          await audit(`tg:${tgId}`, 'BOT_SO_PACK_QUEUED', `${l.slug}:${sess.selected_slot} (${buf.length}B) -> ${key}`, req);
+        }
+        await require('./src/gatewayRoutes').syncSlotsToR2(sql, SESSION_SECRET);
+        const sent = await tgCall('sendMessage', {
+          chat_id: chatId, parse_mode: 'HTML',
+          text: `Packing &amp; encrypting <b>${doc.file_name || 'module.so'}</b> for <b>${targets.length}</b> loader(s) [<b>${meta.label}</b>]...`
+        });
+        const statusMsgId = String(sent?.result?.message_id || '');
+        const notifyUrl = `https://${req.headers.host || 'featurestic-shield-panel.vercel.app'}/api/bot-pack-done`;
+        await fetch('https://api.github.com/repos/ravipacharpro-jpg/mundo-build-test/actions/workflows/pack-so.yml/dispatches', {
+          method: 'POST',
+          headers: {
+            'Accept': 'application/vnd.github+json',
+            'Authorization': `Bearer ${ghToken}`,
+            'User-Agent': 'FeaturesticPanel/1.0',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            ref: 'main',
+            inputs: {
+              staging_key: stagingKey,
+              r2_keys: r2Keys.join(','),
+              chat_id: String(chatId),
+              status_msg_id: statusMsgId,
+              filename: String(doc.file_name || 'module.so'),
+              notify_url: notifyUrl
+            }
+          }),
+          signal: AbortSignal.timeout(10000)
+        });
+        return res.json({ ok: true });
+      }
       for (const l of targets) {
         const key = await uploadBotPayloadToR2(l.slug, sess.selected_slot, buf);
         await applySlotValue(l.slug, sess.selected_slot, `r2://${key}`);
@@ -850,6 +898,157 @@ app.post('/api/telegram-webhook', async (req, res) => {
     return res.json({ ok: true });
   } catch (e) {
     console.error('[tg-webhook]', e);
+    return res.json({ ok: true });
+  }
+});
+
+app.post('/api/bot-pack-done', async (req, res) => {
+  try {
+    const fsSecret = process.env.FS_UPLOAD_SECRET || '';
+    const { chat_id, message_id, exp, sig, text } = req.body || {};
+    if (!fsSecret || !chat_id || !message_id || !exp || !sig || Date.now() > Number(exp)) {
+      return res.status(403).json({ ok: false });
+    }
+    const expected = crypto.createHmac('sha256', fsSecret).update(`${chat_id}:${message_id}:${exp}`).digest('hex');
+    if (!safeEqual(String(sig), expected)) return res.status(403).json({ ok: false });
+    await tgCall('editMessageText', { chat_id, message_id: Number(message_id), text, parse_mode: 'HTML' });
+    return res.json({ ok: true });
+  } catch (e) {
+    return res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
+// ===== Separate Serverless AAR Packer Bot (@FeaturesticSDKbot) =====
+const AAR_BOT_TOKEN = process.env.AAR_BOT_TOKEN || '';
+const AAR_WEBHOOK_SECRET = process.env.AAR_WEBHOOK_SECRET || '';
+const AAR_ADMIN_IDS = new Set(String(process.env.AAR_ADMIN_IDS || '1969067694').split(',').map(s => s.trim()).filter(Boolean));
+
+async function aarTgCall(method, body) {
+  if (!AAR_BOT_TOKEN) return null;
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${AAR_BOT_TOKEN}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000)
+    });
+    return await r.json().catch(() => null);
+  } catch (_) { return null; }
+}
+
+app.post('/api/sdk-bot-webhook', async (req, res) => {
+  try {
+    if (!AAR_BOT_TOKEN) return res.status(503).json({ error: 'SDK Bot not configured' });
+    const hdrSecret = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+    if (AAR_WEBHOOK_SECRET && !safeEqual(hdrSecret, AAR_WEBHOOK_SECRET)) return res.status(403).json({ error: 'Forbidden' });
+    const u = req.body || {};
+    const sdkKb = {
+      inline_keyboard: [[
+        { text: 'Mundo', callback_data: 'sdk:mundo' },
+        { text: 'Box', callback_data: 'sdk:box' }
+      ]]
+    };
+
+    if (u.callback_query) {
+      const cq = u.callback_query;
+      const tgId = String(cq.from?.id || '');
+      const chatId = cq.message?.chat?.id;
+      const msgId = cq.message?.message_id;
+      const data = String(cq.data || '');
+      if (AAR_ADMIN_IDS.size && !AAR_ADMIN_IDS.has(tgId)) {
+        await aarTgCall('answerCallbackQuery', { callback_query_id: cq.id, text: 'Unauthorized', show_alert: true });
+        return res.json({ ok: true });
+      }
+      const sdk = data.split(':')[1];
+      if (sdk === 'mundo' || sdk === 'box') {
+        const key = `sdk_bot_choice:${tgId}`;
+        await sql`INSERT INTO shield_settings (key, value, updated_at) VALUES (${key}, ${sdk}, NOW())
+          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`;
+        const label = sdk === 'mundo' ? 'Mundo' : 'Box';
+        await aarTgCall('answerCallbackQuery', { callback_query_id: cq.id, text: `${label} selected` });
+        await aarTgCall('editMessageText', {
+          chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
+          text: `Selected SDK: <b>${label}</b>\n\nSend your <code>.aar</code> file now. Old CDN AAR will be replaced automatically after packing.`,
+          reply_markup: sdkKb
+        });
+      }
+      return res.json({ ok: true });
+    }
+
+    const msg = u.message;
+    if (!msg) return res.json({ ok: true });
+    const tgId = String(msg.from?.id || '');
+    const chatId = msg.chat?.id;
+    const text = String(msg.text || '').trim();
+    if (AAR_ADMIN_IDS.size && !AAR_ADMIN_IDS.has(tgId)) {
+      await aarTgCall('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: `Unauthorized (Your ID: <code>${tgId}</code>)` });
+      return res.json({ ok: true });
+    }
+
+    if (/^\/(start|upload|aar|help)\b/i.test(text)) {
+      await aarTgCall('sendMessage', {
+        chat_id: chatId, parse_mode: 'HTML',
+        text: '<b>Upload your AAR</b>\nSelect SDK target below:',
+        reply_markup: sdkKb
+      });
+      return res.json({ ok: true });
+    }
+
+    if (msg.document) {
+      const doc = msg.document;
+      const fname = String(doc.file_name || '');
+      if (!/\.aar$/i.test(fname)) {
+        await aarTgCall('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: 'Please send a valid <code>.aar</code> file.' });
+        return res.json({ ok: true });
+      }
+      const rows = await sql`SELECT value FROM shield_settings WHERE key = ${`sdk_bot_choice:${tgId}`} LIMIT 1`;
+      const sdk = rows[0]?.value || '';
+      if (sdk !== 'mundo' && sdk !== 'box') {
+        await aarTgCall('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: 'First select <b>Mundo</b> or <b>Box</b>:', reply_markup: sdkKb });
+        return res.json({ ok: true });
+      }
+      const label = sdk === 'mundo' ? 'Mundo' : 'Box';
+      const sent = await aarTgCall('sendMessage', {
+        chat_id: chatId, parse_mode: 'HTML',
+        text: `Packing <b>${label}</b> AAR (<code>${fname}</code>) on cloud runner...`
+      });
+      const statusMsgId = String(sent?.result?.message_id || '');
+      const ghToken = process.env.GITHUB_TOKEN || '';
+      if (!ghToken) {
+        await aarTgCall('editMessageText', { chat_id: chatId, message_id: Number(statusMsgId), text: 'GITHUB_TOKEN missing on Vercel.' });
+        return res.json({ ok: true });
+      }
+      await fetch('https://api.github.com/repos/ravipacharpro-jpg/mundo-build-test/actions/workflows/pack-aar.yml/dispatches', {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/vnd.github+json',
+          'Authorization': `Bearer ${ghToken}`,
+          'User-Agent': 'FeaturesticPanel/1.0',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          ref: 'main',
+          inputs: {
+            file_id: String(doc.file_id),
+            sdk,
+            chat_id: String(chatId),
+            status_msg_id: statusMsgId,
+            filename: fname
+          }
+        }),
+        signal: AbortSignal.timeout(10000)
+      });
+      return res.json({ ok: true });
+    }
+
+    await aarTgCall('sendMessage', {
+      chat_id: chatId, parse_mode: 'HTML',
+      text: '<b>Upload your AAR</b>\nSelect SDK target below:',
+      reply_markup: sdkKb
+    });
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[sdk-bot-webhook]', e);
     return res.json({ ok: true });
   }
 });
