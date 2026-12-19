@@ -143,7 +143,6 @@
         <button data-tab="loaders"><svg class="ico"><use href="#i-box"/></svg> Loaders</button>
         <button data-tab="configured"><svg class="ico"><use href="#i-shield"/></svg> Configured Loaders</button>
         <div class="nav-section">Security</div>
-        <button data-tab="devices"><svg class="ico"><use href="#i-device"/></svg> Debug Devices</button>
         <button data-tab="apikeys"><svg class="ico"><use href="#i-key"/></svg> API Keys</button>
         <div class="nav-section">Monitoring</div>
         <button data-tab="logs"><svg class="ico"><use href="#i-activity"/></svg> Live Logs</button>
@@ -161,7 +160,6 @@
       <section class="kpis" data-pane="overview">
         <div class="kpi"><span>Active Loaders</span><b id="sLoaders">0</b></div>
         <div class="kpi"><span>Shield Enforced</span><b id="sShield">0</b></div>
-        <div class="kpi"><span>Debug Devices</span><b id="sDevices">0</b></div>
         <div class="kpi"><span>Telemetry Logs</span><b id="sLogs">0</b></div>
       </section>
 
@@ -184,18 +182,15 @@
           <div class="field" style="margin:0"><label>Client / Slot ID (optional)</label><input id="f-slug" type="text" placeholder="Auto-generated if blank" /></div>
           <div class="field" style="margin:0"><label>Display Name</label><input id="f-name" type="text" placeholder="Loader display name" /></div>
           <div class="field" style="margin:0"><label>Application Package</label><input id="f-pkg" type="text" placeholder="com.example.loader" /></div>
-          <div class="field" style="margin:0"><label>SDK Key</label><input id="f-sdk" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" /></div>
           <div class="field" style="margin:0"><label>Login Panel URL (Collection Link)</label><input id="f-login" type="text" placeholder="https://panel.example.com/connect" /></div>
           <div class="field" style="margin:0">
             <label>Select your SDK (.aar)</label>
-            <div class="row" style="gap:8px;margin-bottom:6px">
+            <div class="row" style="gap:8px">
               <button class="btn sec sm" type="button" id="sdk-pick-box" onclick="pickSdkPreset('box')">Box</button>
               <button class="btn sec sm" type="button" id="sdk-pick-mundo" onclick="pickSdkPreset('mundo')">Mundo</button>
             </div>
-            <input id="f-aar" type="text" placeholder="r2://so/runtime/box.aar or r2://so/runtime/mundo.aar" />
+            <input id="f-aar" type="hidden" />
           </div>
-          <div class="field" style="margin:0"><label>Encryption Algorithm</label><select id="f-algo" class="select"><option value="AES-256-GCM">AES-256-GCM</option><option value="ChaCha20-Poly1305">ChaCha20-Poly1305</option></select></div>
-          <div class="field" style="margin:0"><label>Decryption Key</label><input id="f-deckey" type="password" placeholder="Leave blank to keep existing" /></div>
           <div class="field" style="margin:0"><label>Bot / Owner User ID</label><input id="f-tg" type="text" placeholder="Owner ID" /></div>
         </div>
         <div class="row" style="margin-top:16px">
@@ -211,16 +206,6 @@
       <section data-pane="configured" class="card">
         <div class="section-head"><div><h2>Gateway Proxy Logs</h2><div class="sub">Stage-by-stage auth, key release, and payload proxy events</div></div><button class="btn sec sm" onclick="loadGatewayLogs()">Refresh</button></div>
         <div class="log" id="gwLogsBody"></div>
-      </section>
-
-      <section data-pane="devices" class="card">
-        <h2>Debug Device Whitelist</h2><div class="sub">Allow specific test devices per loader</div>
-        <div class="grid" style="gap:10px;margin-bottom:12px">
-          <input id="devLoader" class="input" type="text" placeholder="Loader slug (e.g. futuristic-boxloader)" />
-          <input id="devId" class="input" type="text" placeholder="Device ID (ANDROID_ID)" />
-          <button class="btn icon-btn" id="addDev"><svg class="ico"><use href="#i-check"/></svg> Unlock Device</button>
-        </div>
-        <div id="devicesBody"></div>
       </section>
 
       <section data-pane="apikeys" class="card">
@@ -335,9 +320,8 @@ async function boot(){
   loaders=d.loaders||[];
   document.getElementById('sLoaders').textContent=loaders.length;
   document.getElementById('sShield').textContent=loaders.filter(l=>l.active!==false).length;
-  document.getElementById('sDevices').textContent=(d.debugDevices||[]).length;
   document.getElementById('sLogs').textContent=d.stats?.logs||0;
-  renderLoaders();renderDevices(d.debugDevices||[]);loadLogs();applyTab('overview');
+  renderLoaders();loadLogs();applyTab('overview');
 }
 function renderLoaders(){
   document.getElementById('loadersBody').innerHTML=loaders.map(l=>`
@@ -366,15 +350,12 @@ function updateSdkButtons(val){
   if(bMundo) bMundo.className=v.includes('runtime/mundo.aar')?'btn sm':'btn sec sm';
 }
 function resetLoaderForm(){
-  for(const id of ['f-slug','f-name','f-pkg','f-sdk','f-login','f-aar','f-deckey','f-tg'])document.getElementById(id).value='';
-  document.getElementById('f-algo').value='AES-256-GCM';
+  for(const id of ['f-slug','f-name','f-pkg','f-login','f-aar','f-tg'])document.getElementById(id).value='';
   updateSdkButtons('');
 }
 function editLoader(slug){
   const l=loaders.find(x=>x.slug===slug);if(!l)return;
-  for(const [k,v] of Object.entries({'f-slug':l.slug,'f-name':l.name,'f-pkg':l.package_name,'f-sdk':l.sdk_key,'f-login':l.login_panel_url,'f-aar':l.upstream_aar_url,'f-tg':l.owner_telegram_id}))document.getElementById(k).value=v||'';
-  document.getElementById('f-algo').value=l.encryption_algo||'AES-256-GCM';
-  document.getElementById('f-deckey').value='';
+  for(const [k,v] of Object.entries({'f-slug':l.slug,'f-name':l.name,'f-pkg':l.package_name,'f-login':l.login_panel_url,'f-aar':l.upstream_aar_url,'f-tg':l.owner_telegram_id}))document.getElementById(k).value=v||'';
   updateSdkButtons(l.upstream_aar_url||'');
   applyTab('loaders');
   document.querySelector('[data-pane=loaders]')?.scrollIntoView({behavior:'smooth'});
@@ -392,11 +373,8 @@ async function saveLoader(){
     slug:slug,
     name:g('f-name')||slug,
     packageName:pkg,
-    sdkKey:g('f-sdk'),
     loginPanelUrl:g('f-login'),
     upstreamAarUrl:g('f-aar'),
-    encryptionAlgo:document.getElementById('f-algo').value,
-    decryptionKey:g('f-deckey'),
     ownerTelegramId:g('f-tg'),
     active:true,
     blockOnTamper:true,
@@ -408,9 +386,6 @@ async function saveLoader(){
 async function soTicket(slug){
   try{const d=await api('/api/so-ticket/'+encodeURIComponent(slug));toast(location.origin+'/api/so/'+encodeURIComponent(slug)+'?ticket='+d.ticket.slice(0,12)+'… (header x-so-ticket)')}
   catch(e){toast(e.message)}
-}
-function renderDevices(list){
-  document.getElementById('devicesBody').innerHTML=list.length?list.map(d=>`<div class="row" style="justify-content:space-between;padding:9px 0;border-top:1px solid var(--border)"><span><span class="tag-badge tag-sdk" style="margin-right:8px">${esc(d.loader_slug||'default')}</span><span class="mono">${esc(d.device_id)}</span></span><button class="btn dgr sm" data-ddev="${esc(d.loader_slug??'')}|${esc(d.device_id)}">Revoke</button></div>`).join(''):'<div style="color:var(--muted);font-size:13px">No debug devices.</div>';
 }
 let _logsCache = [];
 function tagClass(tag){
@@ -547,7 +522,6 @@ document.addEventListener('click',async e=>{
   if(b.dataset.edit)return editLoader(b.dataset.edit);
   if(b.dataset.del){if(confirm('Delete loader '+b.dataset.del+'?')){await api('/api/loaders/'+encodeURIComponent(b.dataset.del),{method:'DELETE'});toast('Deleted');await boot()}return}
   if(b.dataset.ticket)return soTicket(b.dataset.ticket);
-  if(b.dataset.ddev){const [sl,id]=b.dataset.ddev.split('|');await api('/api/debug-devices/'+encodeURIComponent(id)+'?loaderSlug='+encodeURIComponent(sl),{method:'DELETE'});toast('Removed');await boot();return}
   if(b.dataset.tab){applyTab(b.dataset.tab, b);return}
 });
 document.getElementById('loginBtn').addEventListener('click',login);
@@ -560,12 +534,6 @@ document.getElementById('logTagFilter').addEventListener('change',loadLogs);
 document.getElementById('logLoaderFilter').addEventListener('input',loadLogs);
 document.getElementById('logSearchFilter').addEventListener('input',loadLogs);
 document.getElementById('goLogsBtn').addEventListener('click',()=>applyTab('logs'));
-document.getElementById('addDev').addEventListener('click',async()=>{
-  const id=document.getElementById('devId').value.trim();if(!id)return;
-  const loaderSlug=document.getElementById('devLoader').value.trim().toLowerCase()||'default';
-  try{await api('/api/debug-devices',{method:'POST',body:JSON.stringify({deviceId:id,loaderSlug})});document.getElementById('devId').value='';toast('Device unlocked for '+loaderSlug);await boot()}
-  catch(e){toast(e.message)}
-});
 if(token)boot().catch(()=>logout());
 async function loadGatewayLogs(){
   try{
