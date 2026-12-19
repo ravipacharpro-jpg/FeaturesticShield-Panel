@@ -263,10 +263,17 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
     }
   }
 
+  let sdkKeyVal = String(b.sdkKey || '').trim().slice(0, 128);
+  if (!sdkKeyVal && /r2:\/\/so\/runtime\/(mundo|box)\.aar/i.test(aarUrl || '')) {
+    const sdkTag = /mundo\.aar/i.test(aarUrl) ? 'mundo' : 'box';
+    const gRows = await sql`SELECT value FROM shield_settings WHERE key = ${`global_sdk_key:${sdkTag}`} LIMIT 1`;
+    sdkKeyVal = String(gRows[0]?.value || '').slice(0, 128);
+  }
+
   b.loginPanelUrl = loginUrl; b.soUrl = soUrl; b.soUrl2 = soUrl2; b.sockUrl = sockUrl;
   await sql`
     INSERT INTO shield_loaders (slug, name, package_name, login_panel_url, sdk_key, connect_secret, so_url, so_url2, upstream_aar_url, encryption_algo, decryption_key_enc, active, sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog, owner_telegram_id, updated_at)
-    VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${String(b.sdkKey || '').slice(0,128)}, ${String(b.connectSecret || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(aarUrl || '').slice(0,500)}, ${algo}, ${encDecKey}, ${active}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, ${ownerTgId}, NOW())
+    VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${sdkKeyVal}, ${String(b.connectSecret || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(aarUrl || '').slice(0,500)}, ${algo}, ${encDecKey}, ${active}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, ${ownerTgId}, NOW())
     ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=EXCLUDED.sdk_key, connect_secret=EXCLUDED.connect_secret, so_url=EXCLUDED.so_url, so_url2=EXCLUDED.so_url2, upstream_aar_url=EXCLUDED.upstream_aar_url, encryption_algo=EXCLUDED.encryption_algo, decryption_key_enc=EXCLUDED.decryption_key_enc, active=EXCLUDED.active, sock_url=EXCLUDED.sock_url, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, owner_telegram_id=EXCLUDED.owner_telegram_id, updated_at=NOW()
   `;
   await audit(req.admin.username, 'LOADER_SAVED', `${slug} pkg=${pkg} active=${active}`, req);
@@ -1010,6 +1017,7 @@ app.post('/api/sdk-bot-webhook', async (req, res) => {
     }
 
     if (/^\/(start|upload|aar|help)\b/i.test(text)) {
+      await sql`DELETE FROM shield_settings WHERE key = ${`sdk_bot_pending:${tgId}`}`;
       await aarTgCall('sendMessage', {
         chat_id: chatId, parse_mode: 'HTML',
         text: '<b>Upload your AAR</b>\nSelect SDK target below:',
@@ -1032,37 +1040,77 @@ app.post('/api/sdk-bot-webhook', async (req, res) => {
         return res.json({ ok: true });
       }
       const label = sdk === 'mundo' ? 'Mundo' : 'Box';
-      const sent = await aarTgCall('sendMessage', {
+      const pendingVal = JSON.stringify({ sdk, file_id: String(doc.file_id), filename: fname });
+      await sql`INSERT INTO shield_settings (key, value, updated_at) VALUES (${`sdk_bot_pending:${tgId}`}, ${pendingVal}, NOW())
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`;
+      await aarTgCall('sendMessage', {
         chat_id: chatId, parse_mode: 'HTML',
-        text: `Packing <b>${label}</b> AAR (<code>${fname}</code>) on cloud runner...`
-      });
-      const statusMsgId = String(sent?.result?.message_id || '');
-      const ghToken = process.env.GITHUB_TOKEN || '';
-      if (!ghToken) {
-        await aarTgCall('editMessageText', { chat_id: chatId, message_id: Number(statusMsgId), text: 'GITHUB_TOKEN missing on Vercel.' });
-        return res.json({ ok: true });
-      }
-      await fetch('https://api.github.com/repos/ravipacharpro-jpg/mundo-build-test/actions/workflows/pack-aar.yml/dispatches', {
-        method: 'POST',
-        headers: {
-          'Accept': 'application/vnd.github+json',
-          'Authorization': `Bearer ${ghToken}`,
-          'User-Agent': 'FeaturesticPanel/1.0',
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          ref: 'main',
-          inputs: {
-            file_id: String(doc.file_id),
-            sdk,
-            chat_id: String(chatId),
-            status_msg_id: statusMsgId,
-            filename: fname
-          }
-        }),
-        signal: AbortSignal.timeout(10000)
+        text: `<b>${label}</b> AAR received (<code>${fname}</code>).\n\nNow paste your <b>Global SDK Key</b> (old key will be replaced; pasting the same key also works):`
       });
       return res.json({ ok: true });
+    }
+
+    if (text && !text.startsWith('/')) {
+      const pRows = await sql`SELECT value FROM shield_settings WHERE key = ${`sdk_bot_pending:${tgId}`} LIMIT 1`;
+      if (pRows.length) {
+        const pending = JSON.parse(pRows[0].value);
+        const globalKey = text.slice(0, 128);
+        const label = pending.sdk === 'mundo' ? 'Mundo' : 'Box';
+        const r2Path = `r2://so/runtime/${pending.sdk}.aar`;
+
+        await sql`INSERT INTO shield_settings (key, value, updated_at) VALUES (${`global_sdk_key:${pending.sdk}`}, ${globalKey}, NOW())
+          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`;
+        if (pending.sdk === 'box') {
+          await sql`UPDATE shield_loaders SET sdk_key = ${globalKey}, updated_at = NOW()
+            WHERE upstream_aar_url = ${r2Path} OR upstream_aar_url = 'r2://so/futuristic-boxloader/runtime.aar'`;
+        } else {
+          await sql`UPDATE shield_loaders SET sdk_key = ${globalKey}, updated_at = NOW()
+            WHERE upstream_aar_url = ${r2Path}`;
+        }
+        await sql`DELETE FROM shield_settings WHERE key = ${`sdk_bot_pending:${tgId}`}`;
+        require('./src/gatewayRoutes').invalidateSlotCache();
+        await require('./src/gatewayRoutes').syncSlotsToR2(sql, SESSION_SECRET);
+        await audit(`tg:${tgId}`, 'GLOBAL_SDK_KEY_UPDATED', `${pending.sdk} key updated`, req);
+
+        const sent = await aarTgCall('sendMessage', {
+          chat_id: chatId, parse_mode: 'HTML',
+          text: `Global Key saved for <b>${label}</b>.\nPacking AAR (<code>${pending.filename}</code>) on cloud runner...`
+        });
+        const statusMsgId = String(sent?.result?.message_id || '');
+        const ghToken = process.env.GITHUB_TOKEN || '';
+        if (!ghToken) {
+          await aarTgCall('editMessageText', { chat_id: chatId, message_id: Number(statusMsgId), text: 'GITHUB_TOKEN missing on Vercel.' });
+          return res.json({ ok: true });
+        }
+        const ghResp = await fetch('https://api.github.com/repos/ravipacharpro-jpg/mundo-build-test/actions/workflows/pack-aar.yml/dispatches', {
+          method: 'POST',
+          headers: {
+            'Accept': 'application/vnd.github+json',
+            'Authorization': `Bearer ${ghToken}`,
+            'User-Agent': 'FeaturesticPanel/1.0',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            ref: 'main',
+            inputs: {
+              file_id: pending.file_id,
+              sdk: pending.sdk,
+              chat_id: String(chatId),
+              status_msg_id: statusMsgId,
+              filename: pending.filename
+            }
+          }),
+          signal: AbortSignal.timeout(10000)
+        });
+        if (!ghResp.ok) {
+          const errTxt = await ghResp.text().catch(() => '');
+          await aarTgCall('editMessageText', {
+            chat_id: chatId, message_id: Number(statusMsgId), parse_mode: 'HTML',
+            text: `GitHub dispatch failed (HTTP ${ghResp.status}): <code>${errTxt.slice(0, 200)}</code>`
+          });
+        }
+        return res.json({ ok: true });
+      }
     }
 
     await aarTgCall('sendMessage', {
