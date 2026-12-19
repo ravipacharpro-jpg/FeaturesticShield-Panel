@@ -460,10 +460,10 @@ module.exports = function registerGatewayRoutes(app, deps) {
 
       const payloadsObj = {
         so_url: useEdgeCdn ? cdnSoUrl : (slot.so_url ? `/api/gateway/payload/${slot.slug}?type=so` : null),
-        aar_url: useEdgeCdn ? (cdnAarUrl || null) : (slot.upstream_aar_url ? `/api/gateway/payload/${slot.slug}?type=aar` : null),
+        aar_url: cdnAarUrl ? cdnAarUrl : (slot.upstream_aar_url ? `/api/gateway/payload/${slot.slug}?type=aar` : null),
         algorithm: slot.encryption_algo || 'AES-256-GCM',
         key_version: slot.key_version || 1,
-        delivery: useEdgeCdn ? 'edge-cdn' : 'proxy'
+        delivery: (useEdgeCdn || cdnAarUrl) ? 'edge-cdn' : 'proxy'
       };
 
       const clientPubHex = String(b.client_pubkey || '').trim();
