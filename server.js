@@ -562,8 +562,9 @@ app.get('/api/logs', requireAuth, async (req, res) => {
 });
 
 app.get('/api/audit', requireAuth, async (req, res) => {
+  await sql`DELETE FROM shield_audit WHERE ts < NOW() - INTERVAL '24 hours'`.catch(() => {});
   const limit = Math.min(parseInt(req.query.limit) || 100, 300);
-  const rows = await sql`SELECT * FROM shield_audit ORDER BY id DESC LIMIT ${limit}`;
+  const rows = await sql`SELECT * FROM shield_audit WHERE ts >= NOW() - INTERVAL '24 hours' ORDER BY id DESC LIMIT ${limit}`;
   res.json({ audit: rows });
 });
 
