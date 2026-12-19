@@ -258,6 +258,9 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
   } else {
     const existing = await sql`SELECT decryption_key_enc FROM shield_loaders WHERE slug = ${slug} LIMIT 1`;
     encDecKey = existing[0]?.decryption_key_enc || '';
+    if (!encDecKey && process.env.DEFAULT_PACKER_KEY) {
+      encDecKey = encryptKeyAtRest(process.env.DEFAULT_PACKER_KEY, SESSION_SECRET);
+    }
   }
 
   b.loginPanelUrl = loginUrl; b.soUrl = soUrl; b.soUrl2 = soUrl2; b.sockUrl = sockUrl;
