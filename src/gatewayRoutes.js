@@ -451,7 +451,7 @@ module.exports = function registerGatewayRoutes(app, deps) {
       const cdnCapable = Boolean(b.cdn_capable);
       const cdnSoUrl = cdnCapable ? resolveR2CdnUrl(slot.so_url, ttlMs) : '';
       const cdnAarUrl = cdnCapable ? resolveR2CdnUrl(slot.upstream_aar_url, ttlMs) : '';
-      const useEdgeCdn = Boolean(cdnSoUrl && /^[0-9a-fA-F]{64}$/.test(plainDecryptionKey));
+      const useEdgeCdn = Boolean((cdnSoUrl || cdnAarUrl) && /^[0-9a-fA-F]{64}$/.test(plainDecryptionKey));
 
       const oneTimeKeyHex = useEdgeCdn ? plainDecryptionKey : crypto.randomBytes(32).toString('hex');
       const ek = useEdgeCdn ? '' : encryptKeyAtRest(oneTimeKeyHex, SESSION_SECRET);
