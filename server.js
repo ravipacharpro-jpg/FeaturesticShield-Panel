@@ -960,16 +960,37 @@ app.post('/api/sdk-bot-webhook', async (req, res) => {
         return res.json({ ok: true });
       }
       const sdk = data.split(':')[1];
-      if (sdk === 'mundo' || sdk === 'box') {
+      if (sdk === 'back') {
+        await aarTgCall('answerCallbackQuery', { callback_query_id: cq.id });
+        await aarTgCall('editMessageText', {
+          chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
+          text: '<b>Upload your AAR</b>\nSelect SDK target below:',
+          reply_markup: sdkKb
+        });
+      } else if (sdk === 'upload') {
+        const rows = await sql`SELECT value FROM shield_settings WHERE key = ${`sdk_bot_choice:${tgId}`} LIMIT 1`;
+        const chosen = rows[0]?.value === 'box' ? 'Box' : 'Mundo';
+        await aarTgCall('answerCallbackQuery', {
+          callback_query_id: cq.id,
+          text: `Tap the 📎 attachment icon below and send your .aar file for ${chosen}.`,
+          show_alert: true
+        });
+      } else if (sdk === 'mundo' || sdk === 'box') {
         const key = `sdk_bot_choice:${tgId}`;
         await sql`INSERT INTO shield_settings (key, value, updated_at) VALUES (${key}, ${sdk}, NOW())
           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`;
         const label = sdk === 'mundo' ? 'Mundo' : 'Box';
+        const uploadKb = {
+          inline_keyboard: [
+            [{ text: `Upload your AAR (${label})`, callback_data: 'sdk:upload' }],
+            [{ text: '« Back', callback_data: 'sdk:back' }]
+          ]
+        };
         await aarTgCall('answerCallbackQuery', { callback_query_id: cq.id, text: `${label} selected` });
         await aarTgCall('editMessageText', {
           chat_id: chatId, message_id: msgId, parse_mode: 'HTML',
-          text: `Selected SDK: <b>${label}</b>\n\nSend your <code>.aar</code> file now. Old CDN AAR will be replaced automatically after packing.`,
-          reply_markup: sdkKb
+          text: `Selected: <b>${label}</b>\n\nSend your <code>.aar</code> file now. Old CDN AAR will be replaced automatically after packing.`,
+          reply_markup: uploadKb
         });
       }
       return res.json({ ok: true });
