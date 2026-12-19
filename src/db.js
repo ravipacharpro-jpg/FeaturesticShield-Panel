@@ -69,6 +69,7 @@ async function initDb() {
         await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS key_version INT DEFAULT 1`;
         await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS key_rotated_at TIMESTAMPTZ DEFAULT NOW()`;
         await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS active BOOLEAN DEFAULT TRUE`;
+        await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ`;
         await sql`CREATE TABLE IF NOT EXISTS shield_bot_sessions (
           telegram_id TEXT PRIMARY KEY,
           selected_slug TEXT DEFAULT '',

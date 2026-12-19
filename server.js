@@ -213,13 +213,21 @@ app.delete('/api/api-keys/:id', requireAuth, async (req, res) => {
 });
 
 app.get('/api/state', requireAuth, async (_req, res) => {
-  const [loaders, devices, stats] = await Promise.all([
-    sql`SELECT slug, name, package_name, login_panel_url, sdk_key, connect_secret, so_url, so_url2,
+  const fetchLoaders = () => sql`SELECT slug, name, package_name, login_panel_url, sdk_key, connect_secret, so_url, so_url2,
         upstream_aar_url, encryption_algo, (decryption_key_enc <> '') AS has_decryption_key,
         key_version, key_rotated_at, COALESCE(active, TRUE) AS active,
         sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog,
-        owner_telegram_id, updated_at
-        FROM shield_loaders ORDER BY slug`,
+        owner_telegram_id, expires_at, updated_at
+        FROM shield_loaders ORDER BY slug`;
+  let loaders;
+  try {
+    loaders = await fetchLoaders();
+  } catch (e) {
+    if (!String(e?.message || '').includes('expires_at')) throw e;
+    await sql`ALTER TABLE shield_loaders ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ`;
+    loaders = await fetchLoaders();
+  }
+  const [devices, stats] = await Promise.all([
     sql`SELECT loader_slug, device_id, note, created_at FROM shield_debug_devices ORDER BY created_at DESC`,
     sql`SELECT ${_logBuffer.length}::int AS logs, (SELECT count(*) FROM shield_audit) AS audits`
   ]);
@@ -270,11 +278,18 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
     sdkKeyVal = String(gRows[0]?.value || '').slice(0, 128);
   }
 
+  const hasExpiryInput = b.expiryDays !== undefined && String(b.expiryDays).trim() !== '';
+  const expiryDaysNum = hasExpiryInput ? Number(b.expiryDays) : null;
+  const expiresAtVal = (hasExpiryInput && Number.isFinite(expiryDaysNum) && expiryDaysNum > 0)
+    ? new Date(Date.now() + expiryDaysNum * 86400 * 1000).toISOString()
+    : null;
+  const clearExpiry = hasExpiryInput && expiryDaysNum === 0;
+
   b.loginPanelUrl = loginUrl; b.soUrl = soUrl; b.soUrl2 = soUrl2; b.sockUrl = sockUrl;
   await sql`
-    INSERT INTO shield_loaders (slug, name, package_name, login_panel_url, sdk_key, connect_secret, so_url, so_url2, upstream_aar_url, encryption_algo, decryption_key_enc, active, sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog, owner_telegram_id, updated_at)
-    VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${sdkKeyVal}, ${String(b.connectSecret || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(aarUrl || '').slice(0,500)}, ${algo}, ${encDecKey}, ${active}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, ${ownerTgId}, NOW())
-    ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=CASE WHEN ${b.sdkKey === undefined && !sdkKeyVal} THEN shield_loaders.sdk_key ELSE EXCLUDED.sdk_key END, connect_secret=EXCLUDED.connect_secret, so_url=CASE WHEN ${b.soUrl === undefined} THEN shield_loaders.so_url ELSE EXCLUDED.so_url END, so_url2=CASE WHEN ${b.soUrl2 === undefined} THEN shield_loaders.so_url2 ELSE EXCLUDED.so_url2 END, upstream_aar_url=EXCLUDED.upstream_aar_url, encryption_algo=CASE WHEN ${b.encryptionAlgo === undefined} THEN shield_loaders.encryption_algo ELSE EXCLUDED.encryption_algo END, decryption_key_enc=EXCLUDED.decryption_key_enc, active=EXCLUDED.active, sock_url=CASE WHEN ${b.sockUrl === undefined} THEN shield_loaders.sock_url ELSE EXCLUDED.sock_url END, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, owner_telegram_id=EXCLUDED.owner_telegram_id, updated_at=NOW()
+    INSERT INTO shield_loaders (slug, name, package_name, login_panel_url, sdk_key, connect_secret, so_url, so_url2, upstream_aar_url, encryption_algo, decryption_key_enc, active, sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog, owner_telegram_id, expires_at, updated_at)
+    VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${sdkKeyVal}, ${String(b.connectSecret || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(aarUrl || '').slice(0,500)}, ${algo}, ${encDecKey}, ${active}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, ${ownerTgId}, ${expiresAtVal}, NOW())
+    ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=CASE WHEN ${b.sdkKey === undefined && !sdkKeyVal} THEN shield_loaders.sdk_key ELSE EXCLUDED.sdk_key END, connect_secret=EXCLUDED.connect_secret, so_url=CASE WHEN ${b.soUrl === undefined} THEN shield_loaders.so_url ELSE EXCLUDED.so_url END, so_url2=CASE WHEN ${b.soUrl2 === undefined} THEN shield_loaders.so_url2 ELSE EXCLUDED.so_url2 END, upstream_aar_url=EXCLUDED.upstream_aar_url, encryption_algo=CASE WHEN ${b.encryptionAlgo === undefined} THEN shield_loaders.encryption_algo ELSE EXCLUDED.encryption_algo END, decryption_key_enc=EXCLUDED.decryption_key_enc, active=EXCLUDED.active, sock_url=CASE WHEN ${b.sockUrl === undefined} THEN shield_loaders.sock_url ELSE EXCLUDED.sock_url END, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, owner_telegram_id=EXCLUDED.owner_telegram_id, expires_at=CASE WHEN ${clearExpiry} THEN NULL WHEN ${expiresAtVal !== null} THEN EXCLUDED.expires_at ELSE shield_loaders.expires_at END, updated_at=NOW()
   `;
   await audit(req.admin.username, 'LOADER_SAVED', `${slug} pkg=${pkg} active=${active}`, req);
   require('./src/gatewayRoutes').invalidateSlotCache();
@@ -289,8 +304,27 @@ app.patch('/api/loaders/:slug/toggle', requireAuth, async (req, res) => {
   if (!rows.length) return res.status(404).json({ error: 'Loader not found' });
   await audit(req.admin.username, 'LOADER_TOGGLED', `${slug} active=${rows[0].active}`, req);
   require('./src/gatewayRoutes').invalidateSlotCache();
-  require('./src/gatewayRoutes').syncSlotsToR2(sql, SESSION_SECRET).catch(() => {});
-  res.json({ ok: true, slug: rows[0].slug, active: rows[0].active });
+  await require('./src/gatewayRoutes').syncSlotsToR2(sql, SESSION_SECRET);
+  res.json({ ok: true, slug, active: rows[0].active });
+});
+
+app.post('/api/loaders/:slug/extend', requireAuth, async (req, res) => {
+  const slug = String(req.params.slug || '').trim().toLowerCase();
+  const days = Number(req.body?.days);
+  if (!Number.isFinite(days) || days <= 0 || days > 36500) {
+    return res.status(400).json({ error: 'Valid days (1-36500) required' });
+  }
+  const rows = await sql`
+    UPDATE shield_loaders
+    SET expires_at = GREATEST(COALESCE(expires_at, NOW()), NOW()) + (${days} * INTERVAL '1 day'),
+        updated_at = NOW()
+    WHERE slug = ${slug}
+    RETURNING slug, expires_at`;
+  if (!rows.length) return res.status(404).json({ error: 'Loader not found' });
+  await audit(req.admin.username, 'LOADER_EXTENDED', `${slug} +${days}d -> ${rows[0].expires_at}`, req);
+  require('./src/gatewayRoutes').invalidateSlotCache();
+  await require('./src/gatewayRoutes').syncSlotsToR2(sql, SESSION_SECRET);
+  res.json({ ok: true, slug, expires_at: rows[0].expires_at });
 });
 
 app.delete('/api/loaders/:slug', requireAuth, async (req, res) => {

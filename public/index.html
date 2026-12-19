@@ -192,6 +192,7 @@
             <input id="f-aar" type="hidden" />
           </div>
           <div class="field" style="margin:0"><label>Bot / Owner User ID</label><input id="f-tg" type="text" placeholder="Owner ID" /></div>
+          <div class="field" style="margin:0"><label>Slot Validity (Days, optional)</label><input id="f-expdays" type="number" min="0" placeholder="Custom days (blank = No Expiry)" /></div>
         </div>
         <div class="row" style="margin-top:16px">
           <button class="btn icon-btn" id="saveLoader"><svg class="ico"><use href="#i-check"/></svg> Save Loader</button>
@@ -200,11 +201,11 @@
       </section>
 
       <section data-pane="configured" class="card">
-        <h2>Configured Loaders</h2><div class="sub">All configured loader slots, gateway status, and signed payload controls</div>
-        <div class="tw"><table><thead><tr><th>Slot / Name</th><th>Package</th><th>Algo / Key</th><th>Status</th><th>Tamper Guard</th><th>Actions</th></tr></thead><tbody id="loadersBody"></tbody></table></div>
+        <h2>Configured Loaders</h2><div class="sub">All configured loader slots, validity, and quick actions</div>
+        <div class="tw"><table><thead><tr><th>Slot / Name</th><th>Package</th><th>Status / Expiry</th><th>Actions</th></tr></thead><tbody id="loadersBody"></tbody></table></div>
       </section>
       <section data-pane="configured" class="card">
-        <div class="section-head"><div><h2>Gateway Proxy Logs</h2><div class="sub">Stage-by-stage auth, key release, and payload proxy events</div></div><button class="btn sec sm" onclick="loadGatewayLogs()">Refresh</button></div>
+        <div class="section-head"><div><h2>Gateway Proxy Logs</h2><div class="sub">Stage-by-stage auth, key release, and payload events (auto-deleted after 24h)</div></div><div class="row" style="margin:0"><button class="btn sec sm" onclick="loadGatewayLogs()">Refresh</button><button class="btn dgr sm" onclick="clearGatewayLogs()">Clear Logs</button></div></div>
         <div class="log" id="gwLogsBody"></div>
       </section>
 
@@ -323,19 +324,36 @@ async function boot(){
   document.getElementById('sLogs').textContent=d.stats?.logs||0;
   renderLoaders();loadLogs();applyTab('overview');
 }
+function formatExpiry(exp){
+  if(!exp)return 'No Expiry';
+  const d=new Date(exp);if(isNaN(d.getTime()))return 'No Expiry';
+  const diff=d.getTime()-Date.now();
+  if(diff<=0)return 'EXPIRED';
+  const days=Math.ceil(diff/86400000);
+  return days+'d left ('+d.toISOString().slice(0,10)+')';
+}
 function renderLoaders(){
-  document.getElementById('loadersBody').innerHTML=loaders.map(l=>`
-    <tr><td><strong>${esc(l.slug)}</strong><div style="color:var(--muted);font-size:11px">${esc(l.name)}${l.owner_telegram_id?' · '+esc(l.owner_telegram_id):''}</div></td>
-    <td class="mono">${esc(l.package_name)}</td>
-    <td class="mono">${esc(l.encryption_algo||'AES-256-GCM')} · ${l.has_decryption_key?'KEY SET':'NO KEY'}</td>
-    <td><span class="pill ${l.active!==false?'':'off'}">${l.active!==false?'ACTIVE':'DISABLED'}</span></td>
-    <td><span class="pill ${l.block_on_tamper?'':'off'}">${l.block_on_tamper?'ENFORCED':'MONITOR'}</span></td>
-    <td><div class="row">
+  document.getElementById('loadersBody').innerHTML=loaders.map(l=>{
+    const expired=l.expires_at&&new Date(l.expires_at).getTime()<=Date.now();
+    const off=l.active===false||expired;
+    return `<tr><td style="padding:7px 10px"><strong>${esc(l.slug)}</strong><span style="color:var(--muted);font-size:11px;margin-left:6px">${esc(l.name)}${l.owner_telegram_id?' · '+esc(l.owner_telegram_id):''}</span></td>
+    <td class="mono" style="padding:7px 10px;font-size:12px">${esc(l.package_name)}</td>
+    <td style="padding:7px 10px"><span class="pill ${off?'off':''}">${expired?'EXPIRED':(l.active!==false?'ACTIVE':'DISABLED')}</span><span style="color:var(--muted);font-size:11px;margin-left:6px">${esc(formatExpiry(l.expires_at))}</span></td>
+    <td style="padding:7px 10px"><div class="row" style="gap:5px;flex-wrap:nowrap">
+      <button class="btn sec sm" onclick="extendLoader('${esc(l.slug)}')">Extend</button>
       <button class="btn sec sm" data-edit="${esc(l.slug)}">Edit</button>
       <button class="btn sec sm" onclick="toggleLoader('${esc(l.slug)}')">${l.active!==false?'Disable':'Enable'}</button>
-      <button class="btn sec sm" data-ticket="${esc(l.slug)}">SO Link</button>
       <button class="btn dgr sm" data-del="${esc(l.slug)}">Delete</button>
-    </div></td></tr>`).join('')||'<tr><td colspan="6" style="color:var(--muted)">No loaders configured.</td></tr>';
+    </div></td></tr>`;
+  }).join('')||'<tr><td colspan="4" style="color:var(--muted)">No loaders configured.</td></tr>';
+}
+async function extendLoader(slug){
+  const raw=prompt('Extend slot "'+slug+'" by how many days?','30');
+  if(raw===null)return;
+  const days=Number(String(raw).trim());
+  if(!Number.isFinite(days)||days<=0){toast('Enter valid days (> 0)');return;}
+  try{await api('/api/loaders/'+encodeURIComponent(slug)+'/extend',{method:'POST',body:JSON.stringify({days})});toast('Extended by '+days+'d');await boot();applyTab('configured');}
+  catch(e){toast(e.message)}
 }
 function pickSdkPreset(sdk){
   const map={box:'r2://so/runtime/box.aar',mundo:'r2://so/runtime/mundo.aar'};
@@ -350,12 +368,13 @@ function updateSdkButtons(val){
   if(bMundo) bMundo.className=v.includes('runtime/mundo.aar')?'btn sm':'btn sec sm';
 }
 function resetLoaderForm(){
-  for(const id of ['f-slug','f-name','f-pkg','f-login','f-aar','f-tg'])document.getElementById(id).value='';
+  for(const id of ['f-slug','f-name','f-pkg','f-login','f-aar','f-tg','f-expdays'])document.getElementById(id).value='';
   updateSdkButtons('');
 }
 function editLoader(slug){
   const l=loaders.find(x=>x.slug===slug);if(!l)return;
   for(const [k,v] of Object.entries({'f-slug':l.slug,'f-name':l.name,'f-pkg':l.package_name,'f-login':l.login_panel_url,'f-aar':l.upstream_aar_url,'f-tg':l.owner_telegram_id}))document.getElementById(k).value=v||'';
+  document.getElementById('f-expdays').value='';
   updateSdkButtons(l.upstream_aar_url||'');
   applyTab('loaders');
   document.querySelector('[data-pane=loaders]')?.scrollIntoView({behavior:'smooth'});
@@ -376,6 +395,7 @@ async function saveLoader(){
     loginPanelUrl:g('f-login'),
     upstreamAarUrl:g('f-aar'),
     ownerTelegramId:g('f-tg'),
+    expiryDays:g('f-expdays'),
     active:true,
     blockOnTamper:true,
     enableWatchdog:true
@@ -542,6 +562,11 @@ async function loadGatewayLogs(){
       `<div class="log-row"><span class="mono">${esc(l.ts)}</span> <strong>[${esc(l.stage)}]</strong> <span>${esc(l.status)}</span> <span class="mono">${esc(l.error_code)}</span> ${esc(l.slot_id)} (${esc(l.package_name)}) — ${esc(l.message)}</div>`
     ).join('')||'<div style="color:var(--muted)">No gateway logs</div>';
   }catch(e){console.warn(e)}
+}
+async function clearGatewayLogs(){
+  if(!confirm('Clear all gateway proxy logs?'))return;
+  try{await api('/api/gateway/logs',{method:'DELETE'});toast('Gateway logs cleared');await loadGatewayLogs();}
+  catch(e){toast(e.message)}
 }
 async function loadApiKeys(){
   try{

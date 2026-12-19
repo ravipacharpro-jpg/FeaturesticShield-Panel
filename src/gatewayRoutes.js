@@ -282,12 +282,22 @@ module.exports = function registerGatewayRoutes(app, deps) {
 
   app.get('/api/gateway/logs', requireAuth, async (req, res) => {
     try {
+      await sql`DELETE FROM shield_gateway_logs WHERE ts < NOW() - INTERVAL '24 hours'`.catch(() => {});
       const limit = Math.min(200, Math.max(1, parseInt(req.query.limit || '100', 10)));
       const slotId = String(req.query.slot_id || '').trim().toLowerCase();
       const rows = slotId
-        ? await sql`SELECT * FROM shield_gateway_logs WHERE slot_id = ${slotId} ORDER BY id DESC LIMIT ${limit}`
-        : await sql`SELECT * FROM shield_gateway_logs ORDER BY id DESC LIMIT ${limit}`;
+        ? await sql`SELECT * FROM shield_gateway_logs WHERE slot_id = ${slotId} AND ts >= NOW() - INTERVAL '24 hours' ORDER BY id DESC LIMIT ${limit}`
+        : await sql`SELECT * FROM shield_gateway_logs WHERE ts >= NOW() - INTERVAL '24 hours' ORDER BY id DESC LIMIT ${limit}`;
       res.json({ ok: true, logs: rows });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.delete('/api/gateway/logs', requireAuth, async (_req, res) => {
+    try {
+      await sql`DELETE FROM shield_gateway_logs`;
+      res.json({ ok: true });
     } catch (e) {
       res.status(500).json({ ok: false, error: e.message });
     }
@@ -326,6 +336,10 @@ module.exports = function registerGatewayRoutes(app, deps) {
       if (!isActive) {
         logSecurityEvent(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'SLOT_LOOKUP', status: 'BLOCKED', errorCode: 'GW_SLOT_DISABLED', message: 'Loader slot is disabled', ip });
         return res.status(403).json({ ok: false, code: 'GW_SLOT_DISABLED', error: 'Loader slot is currently disabled' });
+      }
+      if (slot.expires_at && new Date(slot.expires_at).getTime() <= Date.now()) {
+        logSecurityEvent(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'SLOT_EXPIRY', status: 'BLOCKED', errorCode: 'GW_SLOT_EXPIRED', message: 'Loader slot expired', ip });
+        return res.status(403).json({ ok: false, code: 'GW_SLOT_EXPIRED', error: 'Loader slot expired' });
       }
 
       const ban = await getBanCached(sql, devId, slot.slug);
