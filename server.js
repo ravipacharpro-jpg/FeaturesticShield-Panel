@@ -848,7 +848,7 @@ app.post('/api/telegram-webhook', async (req, res) => {
         });
         const statusMsgId = String(sent?.result?.message_id || '');
         const notifyUrl = `https://${req.headers.host || 'featurestic-shield-panel.vercel.app'}/api/bot-pack-done`;
-        await fetch('https://api.github.com/repos/ravipacharpro-jpg/mundo-build-test/actions/workflows/pack-so.yml/dispatches', {
+        await fetch('https://api.github.com/repos/ravipacharpro-jpg/featurestic-packer/actions/workflows/pack-so.yml/dispatches', {
           method: 'POST',
           headers: {
             'Accept': 'application/vnd.github+json',
@@ -1082,7 +1082,7 @@ app.post('/api/sdk-bot-webhook', async (req, res) => {
           await aarTgCall('editMessageText', { chat_id: chatId, message_id: Number(statusMsgId), text: 'GITHUB_TOKEN missing on Vercel.' });
           return res.json({ ok: true });
         }
-        const ghResp = await fetch('https://api.github.com/repos/ravipacharpro-jpg/mundo-build-test/actions/workflows/pack-aar.yml/dispatches', {
+        const ghResp = await fetch('https://api.github.com/repos/ravipacharpro-jpg/featurestic-packer/actions/workflows/pack-aar.yml/dispatches', {
           method: 'POST',
           headers: {
             'Accept': 'application/vnd.github+json',
