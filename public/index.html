@@ -187,7 +187,14 @@
           <div class="field" style="margin:0"><label>SDK Key</label><input id="f-sdk" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" /></div>
           <div class="field" style="margin:0"><label>Login Panel URL (Collection Link)</label><input id="f-login" type="text" placeholder="https://panel.example.com/connect" /></div>
           <div class="field" style="margin:0"><label>Upstream .so URL (GitHub / HTTPS)</label><input id="f-so" type="text" placeholder="https://github.com/example/repo/releases/download/v1.0/mod.so" /></div>
-          <div class="field" style="margin:0"><label>Upstream .aar URL (GitHub / HTTPS)</label><input id="f-aar" type="text" placeholder="https://github.com/example/repo/releases/download/v1.0/sdk.aar" /></div>
+          <div class="field" style="margin:0">
+            <label>Select your SDK (.aar)</label>
+            <div class="row" style="gap:8px;margin-bottom:6px">
+              <button class="btn sec sm" type="button" id="sdk-pick-box" onclick="pickSdkPreset('box')">Box</button>
+              <button class="btn sec sm" type="button" id="sdk-pick-mundo" onclick="pickSdkPreset('mundo')">Mundo</button>
+            </div>
+            <input id="f-aar" type="text" placeholder="r2://so/runtime/box.aar or r2://so/runtime/mundo.aar" />
+          </div>
           <div class="field" style="margin:0"><label>Encryption Algorithm</label><select id="f-algo" class="select"><option value="AES-256-GCM">AES-256-GCM</option><option value="ChaCha20-Poly1305">ChaCha20-Poly1305</option></select></div>
           <div class="field" style="margin:0"><label>Decryption Key</label><input id="f-deckey" type="password" placeholder="Leave blank to keep existing" /></div>
           <div class="field" style="margin:0"><label>Bot / Owner User ID</label><input id="f-tg" type="text" placeholder="Owner ID" /></div>
@@ -347,15 +354,29 @@ function renderLoaders(){
       <button class="btn dgr sm" data-del="${esc(l.slug)}">Delete</button>
     </div></td></tr>`).join('')||'<tr><td colspan="6" style="color:var(--muted)">No loaders configured.</td></tr>';
 }
+function pickSdkPreset(sdk){
+  const map={box:'r2://so/runtime/box.aar',mundo:'r2://so/runtime/mundo.aar'};
+  const v=map[sdk]||'';
+  document.getElementById('f-aar').value=v;
+  updateSdkButtons(v);
+}
+function updateSdkButtons(val){
+  const v=String(val||'').trim();
+  const bBox=document.getElementById('sdk-pick-box'),bMundo=document.getElementById('sdk-pick-mundo');
+  if(bBox) bBox.className=(v.includes('runtime/box.aar')||v.includes('runtime.aar'))?'btn sm':'btn sec sm';
+  if(bMundo) bMundo.className=v.includes('runtime/mundo.aar')?'btn sm':'btn sec sm';
+}
 function resetLoaderForm(){
   for(const id of ['f-slug','f-name','f-pkg','f-sdk','f-login','f-so','f-aar','f-deckey','f-tg'])document.getElementById(id).value='';
   document.getElementById('f-algo').value='AES-256-GCM';
+  updateSdkButtons('');
 }
 function editLoader(slug){
   const l=loaders.find(x=>x.slug===slug);if(!l)return;
   for(const [k,v] of Object.entries({'f-slug':l.slug,'f-name':l.name,'f-pkg':l.package_name,'f-sdk':l.sdk_key,'f-login':l.login_panel_url,'f-so':l.so_url,'f-aar':l.upstream_aar_url,'f-tg':l.owner_telegram_id}))document.getElementById(k).value=v||'';
   document.getElementById('f-algo').value=l.encryption_algo||'AES-256-GCM';
   document.getElementById('f-deckey').value='';
+  updateSdkButtons(l.upstream_aar_url||'');
   applyTab('loaders');
   document.querySelector('[data-pane=loaders]')?.scrollIntoView({behavior:'smooth'});
 }
