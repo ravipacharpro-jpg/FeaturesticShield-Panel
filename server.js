@@ -285,16 +285,20 @@ app.post('/api/loaders', requireAuth, async (req, res) => {
     : null;
   const clearExpiry = hasExpiryInput && expiryDaysNum === 0;
 
+  const genConnectSecret = String(b.connectSecret || '').trim().slice(0, 128) || crypto.randomBytes(12).toString('base64url');
   b.loginPanelUrl = loginUrl; b.soUrl = soUrl; b.soUrl2 = soUrl2; b.sockUrl = sockUrl;
-  await sql`
+  const savedRows = await sql`
     INSERT INTO shield_loaders (slug, name, package_name, login_panel_url, sdk_key, connect_secret, so_url, so_url2, upstream_aar_url, encryption_algo, decryption_key_enc, active, sock_url, update_url, update_version, announcement, block_on_tamper, enable_watchdog, owner_telegram_id, expires_at, updated_at)
-    VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${sdkKeyVal}, ${String(b.connectSecret || '').slice(0,128)}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(aarUrl || '').slice(0,500)}, ${algo}, ${encDecKey}, ${active}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, ${ownerTgId}, ${expiresAtVal}, NOW())
-    ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=CASE WHEN ${b.sdkKey === undefined && !sdkKeyVal} THEN shield_loaders.sdk_key ELSE EXCLUDED.sdk_key END, connect_secret=EXCLUDED.connect_secret, so_url=CASE WHEN ${b.soUrl === undefined} THEN shield_loaders.so_url ELSE EXCLUDED.so_url END, so_url2=CASE WHEN ${b.soUrl2 === undefined} THEN shield_loaders.so_url2 ELSE EXCLUDED.so_url2 END, upstream_aar_url=EXCLUDED.upstream_aar_url, encryption_algo=CASE WHEN ${b.encryptionAlgo === undefined} THEN shield_loaders.encryption_algo ELSE EXCLUDED.encryption_algo END, decryption_key_enc=EXCLUDED.decryption_key_enc, active=EXCLUDED.active, sock_url=CASE WHEN ${b.sockUrl === undefined} THEN shield_loaders.sock_url ELSE EXCLUDED.sock_url END, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, owner_telegram_id=EXCLUDED.owner_telegram_id, expires_at=CASE WHEN ${clearExpiry} THEN NULL WHEN ${expiresAtVal !== null} THEN EXCLUDED.expires_at ELSE shield_loaders.expires_at END, updated_at=NOW()
+    VALUES (${slug}, ${String(b.name || slug).slice(0,128)}, ${pkg}, ${String(b.loginPanelUrl || '').slice(0,500)}, ${sdkKeyVal}, ${genConnectSecret}, ${String(b.soUrl || '').slice(0,500)}, ${String(b.soUrl2 || '').slice(0,500)}, ${String(aarUrl || '').slice(0,500)}, ${algo}, ${encDecKey}, ${active}, ${String(b.sockUrl || '').slice(0,500)}, ${String(b.updateUrl || '').slice(0,500)}, ${String(b.updateVersion || '1.0.0').slice(0,32)}, ${String(b.announcement || '').slice(0,500)}, ${Boolean(b.blockOnTamper)}, ${Boolean(b.enableWatchdog)}, ${ownerTgId}, ${expiresAtVal}, NOW())
+    ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name, package_name=EXCLUDED.package_name, login_panel_url=EXCLUDED.login_panel_url, sdk_key=CASE WHEN ${b.sdkKey === undefined && !sdkKeyVal} THEN shield_loaders.sdk_key ELSE EXCLUDED.sdk_key END, connect_secret=COALESCE(NULLIF(shield_loaders.connect_secret, ''), EXCLUDED.connect_secret), so_url=CASE WHEN ${b.soUrl === undefined} THEN shield_loaders.so_url ELSE EXCLUDED.so_url END, so_url2=CASE WHEN ${b.soUrl2 === undefined} THEN shield_loaders.so_url2 ELSE EXCLUDED.so_url2 END, upstream_aar_url=EXCLUDED.upstream_aar_url, encryption_algo=CASE WHEN ${b.encryptionAlgo === undefined} THEN shield_loaders.encryption_algo ELSE EXCLUDED.encryption_algo END, decryption_key_enc=EXCLUDED.decryption_key_enc, active=EXCLUDED.active, sock_url=CASE WHEN ${b.sockUrl === undefined} THEN shield_loaders.sock_url ELSE EXCLUDED.sock_url END, update_url=EXCLUDED.update_url, update_version=EXCLUDED.update_version, announcement=EXCLUDED.announcement, block_on_tamper=EXCLUDED.block_on_tamper, enable_watchdog=EXCLUDED.enable_watchdog, owner_telegram_id=EXCLUDED.owner_telegram_id, expires_at=CASE WHEN ${clearExpiry} THEN NULL WHEN ${expiresAtVal !== null} THEN EXCLUDED.expires_at ELSE shield_loaders.expires_at END, updated_at=NOW()
+    RETURNING connect_secret
   `;
+  const finalSecret = savedRows[0]?.connect_secret || genConnectSecret;
+  const connectUrl = `https://${req.headers.host || 'featurestic-shield-panel.vercel.app'}/s/${encodeURIComponent(finalSecret)}`;
   await audit(req.admin.username, 'LOADER_SAVED', `${slug} pkg=${pkg} active=${active}`, req);
   require('./src/gatewayRoutes').invalidateSlotCache();
   await require('./src/gatewayRoutes').syncSlotsToR2(sql, SESSION_SECRET);
-  res.json({ ok: true, slug, active });
+  res.json({ ok: true, slug, active, connect_secret: finalSecret, connect_url: connectUrl });
 });
 
 app.patch('/api/loaders/:slug/toggle', requireAuth, async (req, res) => {
@@ -522,6 +526,18 @@ app.post('/api/logs', rateLimit('logs', 120, 60 * 1000), async (req, res) => {
     const b = req.body || {};
     if (!b.message && !b.stacktrace) return res.status(400).json({ error: 'empty log' });
     await storeLog({ ...b, message: b.message || b.stacktrace, source: String(b.source || 'sdk'), _deviceId: deviceIdFrom(req) });
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/s/:token/logs', rateLimit('logs', 120, 60 * 1000), async (req, res) => {
+  try {
+    const tok = String(req.params.token || '').trim();
+    const b = req.body || {};
+    if (!b.message && !b.stacktrace) return res.status(400).json({ error: 'empty log' });
+    const rows = await sql`SELECT slug FROM shield_loaders WHERE connect_secret = ${tok} OR slug = ${tok} LIMIT 1`;
+    const slotSlug = rows[0]?.slug || b.loaderSlug || tok;
+    await storeLog({ ...b, loaderSlug: slotSlug, message: b.message || b.stacktrace, source: String(b.source || 'sdk'), _deviceId: deviceIdFrom(req) });
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

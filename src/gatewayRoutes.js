@@ -69,9 +69,9 @@ function resolveR2CdnUrl(rawUrl, ttlMs = 2 * 60 * 1000) {
   return `${SO_CDN_BASE}/fs?p=${encodeURIComponent(obj)}&exp=${exp}&sig=${sig}`;
 }
 
-async function getSlotCached(sql, { slug, pkg }, secret) {
+async function getSlotCached(sql, { slug, pkg, slotToken }, secret) {
   const now = Date.now();
-  const key = slug ? `slug:${slug}` : `pkg:${pkg}`;
+  const key = slotToken ? `tok:${slotToken}` : (slug ? `slug:${slug}` : `pkg:${pkg}`);
   const hit = slotCache.get(key);
   if (hit && hit.exp > now) return hit.slot;
 
@@ -81,14 +81,16 @@ async function getSlotCached(sql, { slug, pkg }, secret) {
     let matched = null;
     for (const s of r2Rows) {
       slotCache.set(`slug:${s.slug}`, { slot: s, exp: now + SLOT_CACHE_TTL_MS });
+      if (s.connect_secret) slotCache.set(`tok:${s.connect_secret}`, { slot: s, exp: now + SLOT_CACHE_TTL_MS });
       if (s.package_name) {
         const prev = slotCache.get(`pkg:${s.package_name}`);
         if (!prev || prev.exp <= now || (s.active && !prev.slot.active)) {
           slotCache.set(`pkg:${s.package_name}`, { slot: s, exp: now + SLOT_CACHE_TTL_MS });
         }
       }
-      if (slug && s.slug === slug) matched = s;
-      else if (!slug && s.package_name === pkg) {
+      if (slotToken && (s.connect_secret === slotToken || s.slug === slotToken)) matched = s;
+      else if (!slotToken && slug && s.slug === slug) matched = s;
+      else if (!slotToken && !slug && s.package_name === pkg) {
         if (!matched || (s.active && !matched.active)) matched = s;
       }
     }
@@ -97,13 +99,16 @@ async function getSlotCached(sql, { slug, pkg }, secret) {
 
   // 2. Fallback to Postgres if R2 snapshot missing or slot not found in snapshot
   try {
-    const rows = slug
-      ? await sql`SELECT * FROM shield_loaders WHERE slug = ${slug} LIMIT 1`
-      : await sql`SELECT * FROM shield_loaders WHERE package_name = ${pkg} ORDER BY COALESCE(active, TRUE) DESC, updated_at DESC LIMIT 1`;
+    const rows = slotToken
+      ? await sql`SELECT * FROM shield_loaders WHERE connect_secret = ${slotToken} OR slug = ${slotToken} LIMIT 1`
+      : (slug
+        ? await sql`SELECT * FROM shield_loaders WHERE slug = ${slug} LIMIT 1`
+        : await sql`SELECT * FROM shield_loaders WHERE package_name = ${pkg} ORDER BY COALESCE(active, TRUE) DESC, updated_at DESC LIMIT 1`);
     const slot = rows[0] || null;
     if (slot) {
       slotCache.set(`slug:${slot.slug}`, { slot, exp: now + SLOT_CACHE_TTL_MS });
-      if (slot.package_name && !slug) slotCache.set(`pkg:${slot.package_name}`, { slot, exp: now + SLOT_CACHE_TTL_MS });
+      if (slot.connect_secret) slotCache.set(`tok:${slot.connect_secret}`, { slot, exp: now + SLOT_CACHE_TTL_MS });
+      if (slot.package_name && !slug && !slotToken) slotCache.set(`pkg:${slot.package_name}`, { slot, exp: now + SLOT_CACHE_TTL_MS });
     }
     return slot;
   } catch (e) {
@@ -303,33 +308,34 @@ module.exports = function registerGatewayRoutes(app, deps) {
     }
   });
 
-  // ===== Loader Reverse Proxy: Step 1 (Auth & Key Release) =====
-  app.post('/api/gateway/auth', rateLimit('gw-auth', 120, 60 * 1000), async (req, res) => {
+  // ===== Loader Reverse Proxy: Step 1 (Auth & Key Release + Unique Slot Connect Link) =====
+  async function handleGatewayAuth(req, res, forcedToken = '') {
     const ip = String(req.ip || req.socket?.remoteAddress || '');
     const b = req.body || {};
-    const authKey = String(b.key || b.license_key || '').trim();
+    const slotToken = String(forcedToken || b.slot_token || b.connect_secret || '').trim();
+    const authKey = String(b.key || b.license_key || b.user_key || '').trim();
     const pkg = String(b.package_name || b.pkg || '').trim();
     const requestedSlot = String(b.slot_id || b.slug || '').trim().toLowerCase();
     const devId = deviceIdFrom(req);
 
     if (!isTlsRequest(req)) {
-      logSecurityEvent(sql, { slotId: requestedSlot, packageName: pkg, deviceId: devId, stage: 'TLS_CHECK', status: 'ERROR', errorCode: 'GW_TLS_REQUIRED', message: 'HTTPS/TLS required', ip });
+      logSecurityEvent(sql, { slotId: requestedSlot || slotToken, packageName: pkg, deviceId: devId, stage: 'TLS_CHECK', status: 'ERROR', errorCode: 'GW_TLS_REQUIRED', message: 'HTTPS/TLS required', ip });
       return res.status(403).json({ ok: false, code: 'GW_TLS_REQUIRED', error: 'TLS (HTTPS) connection required' });
     }
-    if (!authKey || !pkg) {
-      logSecurityEvent(sql, { slotId: requestedSlot, packageName: pkg, deviceId: devId, stage: 'INPUT_VALIDATE', status: 'ERROR', errorCode: 'GW_INVALID_REQUEST', message: 'Missing key or package_name', ip });
-      return res.status(400).json({ ok: false, code: 'GW_INVALID_REQUEST', error: 'key and package_name are required' });
+    if ((!authKey && !b.vendor_payload) || (!pkg && !slotToken)) {
+      logSecurityEvent(sql, { slotId: requestedSlot || slotToken, packageName: pkg, deviceId: devId, stage: 'INPUT_VALIDATE', status: 'ERROR', errorCode: 'GW_INVALID_REQUEST', message: 'Missing key or package_name/slot_token', ip });
+      return res.status(400).json({ ok: false, code: 'GW_INVALID_REQUEST', error: 'key and package_name (or slot link) are required' });
     }
 
     try {
-      const slot = await getSlotCached(sql, { slug: requestedSlot || null, pkg }, SESSION_SECRET);
+      const slot = await getSlotCached(sql, { slug: requestedSlot || null, pkg, slotToken: slotToken || null }, SESSION_SECRET);
 
       if (!slot) {
-        logSecurityEvent(sql, { slotId: requestedSlot, packageName: pkg, deviceId: devId, stage: 'SLOT_LOOKUP', status: 'ERROR', errorCode: 'GW_SLOT_NOT_FOUND', message: 'No loader slot configured', ip });
+        logSecurityEvent(sql, { slotId: requestedSlot || slotToken, packageName: pkg, deviceId: devId, stage: 'SLOT_LOOKUP', status: 'ERROR', errorCode: 'GW_SLOT_NOT_FOUND', message: 'No loader slot configured', ip });
         return res.status(404).json({ ok: false, code: 'GW_SLOT_NOT_FOUND', error: 'No gateway slot configured' });
       }
       const isActive = slot.active === undefined ? true : Boolean(slot.active);
-      if (slot.package_name !== pkg) {
+      if (!slotToken && slot.package_name !== pkg) {
         logSecurityEvent(sql, { slotId: slot.slug, packageName: pkg, deviceId: devId, stage: 'SLOT_LOOKUP', status: 'ERROR', errorCode: 'GW_PACKAGE_MISMATCH', message: `Expected ${slot.package_name}, got ${pkg}`, ip });
         return res.status(403).json({ ok: false, code: 'GW_PACKAGE_MISMATCH', error: 'Package binding mismatch' });
       }
@@ -358,24 +364,31 @@ module.exports = function registerGatewayRoutes(app, deps) {
           'User-Agent': 'FeaturesticGateway/1.0'
         };
         const postToPanel = async (gameName) => {
-          const reqBody = isFormConnect
-            ? new URLSearchParams({
-                game: gameName,
-                user_key: authKey,
-                serial: hwid,
-                package_name: pkg
-              }).toString()
-            : JSON.stringify({
-                key: authKey,
-                package_name: pkg,
-                device_id: devId,
-                hwid,
-                loader_name: slot.name || slot.slug
-              });
-          if (isFormConnect) {
-            reqHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
+          let reqBody;
+          if (b.vendor_payload !== undefined && b.vendor_payload !== null) {
+            if (b.vendor_content_type === 'form' && typeof b.vendor_payload === 'object') {
+              reqHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
+              reqBody = new URLSearchParams(b.vendor_payload).toString();
+            } else {
+              reqHeaders['Content-Type'] = 'application/json';
+              reqBody = typeof b.vendor_payload === 'string' ? b.vendor_payload : JSON.stringify(b.vendor_payload);
+            }
           } else {
-            reqHeaders['Content-Type'] = 'application/json';
+            reqBody = isFormConnect
+              ? new URLSearchParams({
+                  game: gameName,
+                  user_key: authKey,
+                  serial: hwid,
+                  package_name: pkg || slot.package_name
+                }).toString()
+              : JSON.stringify({
+                  key: authKey,
+                  package_name: pkg || slot.package_name,
+                  device_id: devId,
+                  hwid,
+                  loader_name: slot.name || slot.slug
+                });
+            reqHeaders['Content-Type'] = isFormConnect ? 'application/x-www-form-urlencoded' : 'application/json';
           }
           return fetch(slot.login_panel_url, {
             method: 'POST',
@@ -423,7 +436,8 @@ module.exports = function registerGatewayRoutes(app, deps) {
           ok: false,
           code: 'GW_AUTH_REJECTED',
           error: normalized.message,
-          vendor_meta: normalized.vendorMeta
+          vendor_meta: normalized.vendorMeta,
+          vendor_raw: rawText
         });
       }
 
@@ -491,13 +505,18 @@ module.exports = function registerGatewayRoutes(app, deps) {
         session_ticket: sessionTicket,
         expires_at: new Date(Date.now() + ttlMs).toISOString(),
         payloads: payloadsObj,
-        vendor_meta: normalized.vendorMeta
+        vendor_meta: normalized.vendorMeta,
+        vendor_raw: rawText
       });
     } catch (e) {
-      logSecurityEvent(sql, { slotId: requestedSlot, packageName: pkg, deviceId: devId, stage: 'GATEWAY_INTERNAL', status: 'ERROR', errorCode: 'GW_INTERNAL_ERROR', message: e.message, ip });
+      logSecurityEvent(sql, { slotId: requestedSlot || slotToken, packageName: pkg, deviceId: devId, stage: 'GATEWAY_INTERNAL', status: 'ERROR', errorCode: 'GW_INTERNAL_ERROR', message: e.message, ip });
       return res.status(500).json({ ok: false, code: 'GW_INTERNAL_ERROR', error: 'Internal gateway error' });
     }
-  });
+  }
+
+  app.post('/api/gateway/auth', rateLimit('gw-auth', 120, 60 * 1000), (req, res) => handleGatewayAuth(req, res));
+  app.post('/s/:token', rateLimit('gw-auth', 120, 60 * 1000), (req, res) => handleGatewayAuth(req, res, req.params.token));
+  app.post('/s/:token/auth', rateLimit('gw-auth', 120, 60 * 1000), (req, res) => handleGatewayAuth(req, res, req.params.token));
 
   // ===== Loader Reverse Proxy: Step 2 (Encrypted Payload Streaming - Legacy Fallback) =====
   app.get('/api/gateway/payload/:slotId', rateLimit('gw-payload', 120, 60 * 1000), async (req, res) => {

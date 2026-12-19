@@ -201,6 +201,10 @@
       </section>
 
       <section data-pane="configured" class="card">
+        <div id="newSlotLinkBanner" class="key-banner hidden" style="margin-bottom:12px">
+          <div><strong style="font-size:12px">Unique Slot Connect Link (put this in your Loader):</strong><div id="newSlotLinkVal" class="mono" style="font-size:12px;margin-top:3px;word-break:break-all"></div></div>
+          <button class="btn sec sm" onclick="copyNewSlotLink()">Copy</button>
+        </div>
         <h2>Configured Loaders</h2><div class="sub">All configured loader slots, validity, and quick actions</div>
         <div class="tw"><table><thead><tr><th>Slot / Name</th><th>Package</th><th>Status / Expiry</th><th>Actions</th></tr></thead><tbody id="loadersBody"></tbody></table></div>
       </section>
@@ -340,6 +344,7 @@ function renderLoaders(){
     <td class="mono" style="padding:7px 10px;font-size:12px">${esc(l.package_name)}</td>
     <td style="padding:7px 10px"><span class="pill ${off?'off':''}">${expired?'EXPIRED':(l.active!==false?'ACTIVE':'DISABLED')}</span><span style="color:var(--muted);font-size:11px;margin-left:6px">${esc(formatExpiry(l.expires_at))}</span></td>
     <td style="padding:7px 10px"><div class="row" style="gap:5px;flex-wrap:nowrap">
+      <button class="btn sec sm" onclick="copySlotLink('${esc(l.slug)}')">Copy Link</button>
       <button class="btn sec sm" onclick="extendLoader('${esc(l.slug)}')">Extend</button>
       <button class="btn sec sm" data-edit="${esc(l.slug)}">Edit</button>
       <button class="btn sec sm" onclick="toggleLoader('${esc(l.slug)}')">${l.active!==false?'Disable':'Enable'}</button>
@@ -400,8 +405,27 @@ async function saveLoader(){
     blockOnTamper:true,
     enableWatchdog:true
   };
-  try{await api('/api/loaders',{method:'POST',body:JSON.stringify(b)});resetLoaderForm();toast('Loader saved');await boot();applyTab('configured');}
+  try{
+    const d=await api('/api/loaders',{method:'POST',body:JSON.stringify(b)});
+    resetLoaderForm();toast('Loader saved');await boot();applyTab('configured');
+    if(d.connect_url){
+      document.getElementById('newSlotLinkVal').textContent=d.connect_url;
+      document.getElementById('newSlotLinkBanner').classList.remove('hidden');
+      navigator.clipboard?.writeText(d.connect_url).catch(()=>{});
+    }
+  }
   catch(e){toast(e.message)}
+}
+function copyNewSlotLink(){
+  const v=document.getElementById('newSlotLinkVal').textContent.trim();
+  if(!v)return;
+  navigator.clipboard?.writeText(v).then(()=>toast('Connect link copied')).catch(()=>toast(v));
+}
+function copySlotLink(slug){
+  const l=loaders.find(x=>x.slug===slug);if(!l)return;
+  const tok=l.connect_secret||l.slug;
+  const url=location.origin+'/s/'+encodeURIComponent(tok);
+  navigator.clipboard?.writeText(url).then(()=>toast('Copied: '+url)).catch(()=>prompt('Slot Connect Link:',url));
 }
 async function soTicket(slug){
   try{const d=await api('/api/so-ticket/'+encodeURIComponent(slug));toast(location.origin+'/api/so/'+encodeURIComponent(slug)+'?ticket='+d.ticket.slice(0,12)+'… (header x-so-ticket)')}
