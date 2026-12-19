@@ -390,12 +390,23 @@ module.exports = function registerGatewayRoutes(app, deps) {
                 });
             reqHeaders['Content-Type'] = isFormConnect ? 'application/x-www-form-urlencoded' : 'application/json';
           }
-          return fetch(slot.login_panel_url, {
-            method: 'POST',
-            headers: reqHeaders,
-            body: reqBody,
-            signal: AbortSignal.timeout(10000)
-          });
+          let lastErr = null;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              const r = await fetch(slot.login_panel_url, {
+                method: 'POST',
+                headers: reqHeaders,
+                body: reqBody,
+                signal: AbortSignal.timeout(12000)
+              });
+              if (r.status < 500 || attempt === 2) return r;
+            } catch (err) {
+              lastErr = err;
+              if (attempt === 2) throw err;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 400));
+          }
+          throw lastErr || new Error('Upstream authentication panel unreachable');
         };
 
         const requestedGame = b.game ? String(b.game) : null;
