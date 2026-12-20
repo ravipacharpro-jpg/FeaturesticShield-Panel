@@ -259,6 +259,7 @@
               <option value="loader crash">Loader Crash</option>
               <option value="info">Info</option>
             </select>
+            <button class="btn sec sm" id="toggleLogsBtn">Logs: OFF</button>
             <button class="btn sec sm" id="refreshLogs">Refresh</button>
             <button class="btn dgr sm" id="clearLogsBtn">Clear Logs</button>
           </div>
@@ -482,6 +483,8 @@ async function loadLogs(){
     q?'q='+encodeURIComponent(q):''].filter(Boolean).join('&');
   try{
     const d=await api('/api/logs'+(qs?'?'+qs:''));
+    const tb=document.getElementById('toggleLogsBtn');
+    if(tb){tb.textContent=d.logs_enabled?'Logs: ON':'Logs: OFF';tb.className='btn sm '+(d.logs_enabled?'':'sec');}
     _logsCache=d.logs||[];
     const el=document.getElementById('logsBody');
     if(el)el.innerHTML=_logsCache.length?_logsCache.map(l=>logRow(l,false)).join(''):'<div style="color:var(--muted)">No logs for this tag.</div>';
@@ -572,6 +575,7 @@ document.getElementById('loginBtn').addEventListener('click',login);
 document.getElementById('logoutBtn').addEventListener('click',logout);
 document.getElementById('menuBtn').addEventListener('click',()=>document.getElementById('sidebar').classList.toggle('open'));
 document.getElementById('saveLoader').addEventListener('click',saveLoader);
+document.getElementById('toggleLogsBtn').addEventListener('click',async()=>{const r=await api('/api/logs/toggle',{method:'POST',body:JSON.stringify({})});toast(r.logs_enabled?'Panel logs enabled':'Panel logs disabled');await loadLogs()});
 document.getElementById('refreshLogs').addEventListener('click',loadLogs);
 document.getElementById('clearLogsBtn').addEventListener('click',async()=>{if(confirm('Clear all logs?')){await api('/api/logs',{method:'DELETE'});toast('Logs cleared');await loadLogs()}});
 document.getElementById('logTagFilter').addEventListener('change',loadLogs);

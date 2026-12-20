@@ -521,8 +521,22 @@ async function storeLog(entry) {
     } catch (e) { /* DB optional for auto-ban best effort */ }
   }
 }
+let _logsEnabledCache = { ts: 0, val: false };
+async function isPanelLogsEnabled() {
+  if (Date.now() - _logsEnabledCache.ts < 30000) return _logsEnabledCache.val;
+  try {
+    const rows = await sql`SELECT value FROM shield_settings WHERE key = 'panel_logs_enabled' LIMIT 1`;
+    const val = rows[0]?.value === 'true';
+    _logsEnabledCache = { ts: Date.now(), val };
+    return val;
+  } catch {
+    return false;
+  }
+}
+
 app.post('/api/logs', rateLimit('logs', 120, 60 * 1000), async (req, res) => {
   try {
+    if (!(await isPanelLogsEnabled())) return res.json({ ok: true, disabled: true });
     const b = req.body || {};
     if (!b.message && !b.stacktrace) return res.status(400).json({ error: 'empty log' });
     await storeLog({ ...b, message: b.message || b.stacktrace, source: String(b.source || 'sdk'), _deviceId: deviceIdFrom(req) });
@@ -532,6 +546,7 @@ app.post('/api/logs', rateLimit('logs', 120, 60 * 1000), async (req, res) => {
 
 app.post('/s/:token/logs', rateLimit('logs', 120, 60 * 1000), async (req, res) => {
   try {
+    if (!(await isPanelLogsEnabled())) return res.json({ ok: true, disabled: true });
     const tok = String(req.params.token || '').trim();
     const b = req.body || {};
     if (!b.message && !b.stacktrace) return res.status(400).json({ error: 'empty log' });
@@ -539,6 +554,17 @@ app.post('/s/:token/logs', rateLimit('logs', 120, 60 * 1000), async (req, res) =
     const slotSlug = rows[0]?.slug || b.loaderSlug || tok;
     await storeLog({ ...b, loaderSlug: slotSlug, message: b.message || b.stacktrace, source: String(b.source || 'sdk'), _deviceId: deviceIdFrom(req) });
     res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/logs/toggle', requireAuth, async (req, res) => {
+  try {
+    const cur = await isPanelLogsEnabled();
+    const next = typeof req.body?.enabled === 'boolean' ? req.body.enabled : !cur;
+    await sql`INSERT INTO shield_settings (key, value, updated_at) VALUES ('panel_logs_enabled', ${next ? 'true' : 'false'}, NOW())
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`;
+    _logsEnabledCache = { ts: Date.now(), val: next };
+    res.json({ ok: true, logs_enabled: next });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -558,7 +584,7 @@ app.get('/api/logs', requireAuth, async (req, res) => {
       && (!loaderPkg || String(l.loaderPkg || '').includes(loaderPkg) || l.loaderSlug === loaderPkg)
       && (!q || String(l.message || '').toLowerCase().includes(q) || String(l.pkg || '').toLowerCase().includes(q))
   ).slice(0, limit);
-  res.json({ logs: rows });
+  res.json({ logs: rows, logs_enabled: await isPanelLogsEnabled() });
 });
 
 app.get('/api/audit', requireAuth, async (req, res) => {
